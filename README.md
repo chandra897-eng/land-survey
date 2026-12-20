@@ -64,9 +64,11 @@ and the exports show the **corrected** survey, and also the **as-measured (GPS o
 - **Drag corners on the map**: line a corner up with a boundary stone or fence corner visible on the satellite image.
 - **Corner offsets**: edit any corner's offset (distance + direction from where you stood).
 - **Walked inside / outside**: if you walked e.g. 1.5 m inside a fence, enter 1.5 m and the whole boundary moves out by it.
-- **Measured side lengths**: the most powerful correction. Tape any sides (or use lengths from documents); a least-squares
-  adjustment fits the corners to those lengths together with the GPS. With all sides taped the area is typically
-  within ~0.5% even when the GPS was ±20 m.
+- **Measured side lengths and diagonals**: the most powerful correction. Tape any sides (or use lengths from documents)
+  and, for 4+ corners, **one diagonal per extra corner** (A–C for 4 corners; A–C and A–D for 5). A least-squares
+  adjustment fits the corners to those lengths together with the GPS. In a simulation with ±20 m GPS on a 4-corner
+  plot, the worst area error was 33% from GPS alone, 10% with all sides taped, and under 0.01% with sides + 1 diagonal.
+  The report lists every measured length, the adjusted length and the residual.
 
 ### Practice at home
 Tick **Practice mode** on the New survey screen. A simulated GPS walks around a demo field so you can learn
@@ -97,5 +99,6 @@ The phone picks up the new version the next time the app is opened with internet
 - Area by the coordinate (shoelace) method on a transverse Mercator projection centred on the parcel (k = 1), so it equals the ellipsoidal area.
 - Each station is a weighted mean (w = 1/σ²) of all readings, with outliers rejected at 2.5× the median residual.
 - Area uncertainty by first-order error propagation from per-station σ (device accuracy ÷ 1.515 per axis); walked tracks use a 25 m error-correlation length.
+- Corrections: corner offsets (distance + compass bearing, σ = 5% of distance ⊕ 6° bearing), manual placement on imagery (σ = 2 m), mitred parallel boundary offset, then weighted least squares (Gauss–Newton) of station coordinates with GNSS positions and taped lengths (σ = 3 cm + 1:2000). Corrected area σ from the adjusted covariance matrix (gᵀCg).
 - Elevations and contours from Terrain Tiles (AWS Open Data: SRTM, NED, etc.), indicative only.
 - Imagery © Esri, Maxar, Earthstar Geographics. Map library: Leaflet (BSD-2).

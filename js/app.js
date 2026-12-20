@@ -8,7 +8,7 @@ import * as R from './report.js';
 import * as X from './export.js';
 import * as A from './adjust.js';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '1.2.1';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let cfg = S.settings();
@@ -739,7 +739,7 @@ function renderResult(id, keepView = false) {
       </div>
 
       <b class="mt" style="display:block">3. Measured side lengths (tape / documents)</b>
-      <p class="hint">Enter any sides you measured with a tape (or know from records). A least-squares adjustment fits the corners to them, combined with the GPS positions.</p>
+      <p class="hint">Enter any sides you measured with a tape (or know from records). A least-squares adjustment fits the corners to them, combined with the GPS positions. <b>Tip:</b> sides alone still let a 4+ corner shape lean — add one diagonal per extra corner (A–C for 4 corners) for the best result.</p>
       <table class="mini"><thead><tr><th>Side</th><th class="r">GPS</th><th class="r">Measured (${ul})</th></tr></thead><tbody>
         ${Praw.lines.map((l, i) => `<tr><td><b>${esc(l.from)}–${esc(l.to)}</b></td><td class="r">${(l.length * uf).toFixed(2)}</td>
           <td class="r"><input class="tape" data-i="${i}" type="number" inputmode="decimal" step="0.01" min="0" value="${tapes[i] ? (tapes[i] * uf).toFixed(2) : ''}" placeholder="—"></td></tr>`).join('')}
