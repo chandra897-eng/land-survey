@@ -7,7 +7,7 @@ import * as T from './terrain.js';
 import * as R from './report.js';
 import * as X from './export.js';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = '1.1.0';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let cfg = S.settings();
@@ -67,6 +67,11 @@ function makeMap(el, opts = {}) {
   const m = L.map(el, { zoomControl: false, maxZoom: 21, attributionControl: true, ...opts });
   L.tileLayer(OFF.IMAGERY_URL, { maxNativeZoom: 19, maxZoom: 21, crossOrigin: true,
     attribution: 'Imagery © Esri, Maxar, Earthstar Geographics' }).addTo(m);
+  // Place names and roads on top of the satellite image (like a "hybrid" view).
+  m.createPane('labels'); m.getPane('labels').style.zIndex = 350; m.getPane('labels').style.pointerEvents = 'none';
+  const lbl = { maxNativeZoom: 18, maxZoom: 21, crossOrigin: true, pane: 'labels', opacity: 0.9 };
+  L.tileLayer(OFF.ROADS_URL, lbl).addTo(m);
+  L.tileLayer(OFF.PLACES_URL, lbl).addTo(m);
   m.attributionControl.setPrefix(false);
   return m;
 }
@@ -131,20 +136,41 @@ function updateEstimate() {
   const wKm = G.quickDist({ lat: b.north, lon: b.west }, { lat: b.north, lon: b.east }) / 1000;
   const hKm = G.quickDist({ lat: b.north, lon: b.west }, { lat: b.south, lon: b.west }) / 1000;
   const est = OFF.estimate(b);
-  const tooFar = z < 13;
-  $('offEstimate').innerHTML = tooFar ? 'Zoom in until the box covers just your land (and a little around it).'
-    : `Box: <b>${wKm.toFixed(2)} × ${hKm.toFixed(2)} km</b> · ${est.count.toLocaleString()} tiles · about <b>${est.mb.toFixed(0)} MB</b>${est.tooBig ? ' — <b style="color:var(--bad)">too large, zoom in</b>' : ''}`;
+  const tooFar = z < 12;
+  const detail = est.zoom >= 19 ? 'best detail' : est.zoom === 18 ? 'high detail' : 'medium detail';
+  $('offEstimate').innerHTML = tooFar ? 'Zoom in until the box covers your land (and a little around it).'
+    : est.tooBig ? `Box: <b>${wKm.toFixed(1)} × ${hKm.toFixed(1)} km</b> — <b style="color:var(--bad)">too large, zoom in a little</b>`
+    : `Box: <b>${wKm.toFixed(2)} × ${hKm.toFixed(2)} km</b> · ${detail} · about <b>${Math.max(1, est.mb).toFixed(0)} MB</b>`;
   $('btnDownload').disabled = tooFar || est.tooBig;
+}
+let offDot = null;
+function showMeOnOffline(lat, lon, acc) {
+  if (!offDot) {
+    offDot = { c: L.circle([lat, lon], { radius: acc, color: '#1a73e8', weight: 1, fillOpacity: 0.12 }).addTo(mapOff),
+      m: L.marker([lat, lon], { icon: L.divIcon({ className: '', html: '<div class="me-dot"></div>', iconSize: [18, 18] }), interactive: false }).addTo(mapOff) };
+  } else { offDot.c.setLatLng([lat, lon]).setRadius(acc); offDot.m.setLatLng([lat, lon]); }
+}
+function locateOffline(quiet) {
+  if (!quiet) toast('Finding your location…');
+  navigator.geolocation.getCurrentPosition(p => {
+    const { latitude: lat, longitude: lon, accuracy } = p.coords;
+    localStorage.setItem('ls.lastpos', JSON.stringify({ lat, lon, t: Date.now() }));
+    showMeOnOffline(lat, lon, accuracy);
+    mapOff.setView([lat, lon], 17);
+  }, () => {
+    if (!quiet) toast('Could not get your location. Allow location for this app, or search for a place.');
+    else if (!S.areas().length && !lastPos()) $('offEstimate').innerHTML = 'Search for your village or town above, or tap <b>My location</b>.';
+  }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 60000 });
 }
 function renderOffline() {
   if (!mapOff) {
     mapOff = makeMap('mapOffline');
-    const lp = lastPos(), a = S.areas()[0];
-    if (a) mapOff.fitBounds([[a.bbox.south, a.bbox.west], [a.bbox.north, a.bbox.east]]);
-    else if (lp) mapOff.setView([lp.lat, lp.lon], 16); else mapOff.setView([20, 0], 2);
+    const lp = lastPos();
+    if (lp) mapOff.setView([lp.lat, lp.lon], 17); else mapOff.setView([20, 0], 2);
     mapOff.on('moveend zoomend', updateEstimate);
     mapOff._areaLayer = L.layerGroup().addTo(mapOff);
   }
+  locateOffline(true); // open straight at the current GPS position
   setTimeout(() => { mapOff.invalidateSize(); updateEstimate(); }, 60);
   renderAreaList();
 }
@@ -166,7 +192,10 @@ function renderAreaList() {
 $('btnDownload').onclick = async () => {
   if (offAbort) { offAbort.abort(); return; }
   if (!navigator.onLine) return toast('You are offline. Connect to the internet to download maps.');
-  const bbox = frameBBox(), name = $('offName').value.trim() || `Area ${S.areas().length + 1}`;
+  const bbox = frameBBox();
+  let name = $('offName').value.trim();
+  if (!name) { const c = mapOff.getCenter(); name = (await OFF.placeName(c.lat, c.lng)) || `Area ${S.areas().length + 1}`;
+    if (S.areas().some(a => a.name === name)) name += ` ${S.areas().length + 1}`; }
   offAbort = new AbortController();
   $('btnDownload').textContent = 'Cancel'; $('offProgress').hidden = false;
   try {
@@ -178,20 +207,30 @@ $('btnDownload').onclick = async () => {
     toast(res.failed ? `Saved “${name}” (${res.failed} tiles could not be downloaded)` : `Saved “${name}” for offline use`, 3500);
     $('offName').value = '';
   } catch (e) { toast(e.message || 'Download failed'); }
-  offAbort = null; $('btnDownload').textContent = 'Download'; $('offProgress').hidden = true;
+  offAbort = null; $('btnDownload').textContent = 'Download this area'; $('offProgress').hidden = true;
   renderAreaList(); updateEstimate();
 };
-$('btnLocate').onclick = () => {
-  toast('Finding your location…');
-  navigator.geolocation.getCurrentPosition(p => mapOff.setView([p.coords.latitude, p.coords.longitude], 17),
-    () => toast('Could not get your location. Check location permission.'), { enableHighAccuracy: true, timeout: 20000 });
-};
-$('offSearch').addEventListener('keydown', e => {
-  if (e.key !== 'Enter') return;
-  const m = $('offSearch').value.match(/(-?\d+(?:\.\d+)?)[,\s]+(-?\d+(?:\.\d+)?)/);
-  if (!m) return toast('Enter coordinates like 12.9716, 77.5946');
-  mapOff.setView([+m[1], +m[2]], 17); $('offSearch').blur();
-});
+$('btnLocate').onclick = () => locateOffline(false);
+async function runSearch() {
+  const q = $('offSearch').value.trim(), box = $('searchResults');
+  if (!q) { box.hidden = true; return; }
+  const m = q.match(/^\s*(-?\d+(?:\.\d+)?)\s*[,\s]\s*(-?\d+(?:\.\d+)?)\s*$/);
+  if (m) { mapOff.setView([+m[1], +m[2]], 17); box.hidden = true; $('offSearch').blur(); return; }
+  if (!navigator.onLine) { box.hidden = false; box.innerHTML = '<div class="muted">Search needs internet. You can still type coordinates like 12.9716, 77.5946</div>'; return; }
+  box.hidden = false; box.innerHTML = '<div class="muted">Searching…</div>';
+  try {
+    const res = await OFF.searchPlace(q);
+    box.innerHTML = res.length ? res.map((r, i) => `<button data-i="${i}">${esc(r.name)}</button>`).join('') : '<div class="muted">No places found. Try a nearby town or district name.</div>';
+    box.querySelectorAll('[data-i]').forEach(b => b.onclick = () => {
+      const r = res[+b.dataset.i];
+      if (r.bbox && r.bbox[1] - r.bbox[0] < 0.05) mapOff.fitBounds([[r.bbox[0], r.bbox[2]], [r.bbox[1], r.bbox[3]]]);
+      else mapOff.setView([r.lat, r.lon], 16);
+      box.hidden = true; $('offSearch').blur();
+    });
+  } catch { box.innerHTML = '<div class="muted">Search is not available right now.</div>'; }
+}
+$('offSearch').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); runSearch(); } });
+$('offSearch').addEventListener('search', runSearch);
 
 // ---------------- NEW SURVEY ----------------
 let method = 'corner';

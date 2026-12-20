@@ -53,14 +53,13 @@
     <div class="frame-box" id="frameBox"><span>Area to download</span></div>
     <div class="sheet">
       <div class="search-row">
-        <input id="offSearch" type="search" placeholder="Go to coordinates (lat, lon)" inputmode="decimal">
+        <input id="offSearch" type="search" placeholder="Search village, town or lat, lon" enterkeyhint="search" autocomplete="off">
         <button class="btn sm" id="btnLocate">My location</button>
       </div>
-      <p class="hint" id="offEstimate">Move and zoom the map so the box covers your land.</p>
-      <div class="row gap">
-        <input id="offName" type="text" placeholder="Area name (e.g. North farm)">
-        <button class="btn primary" id="btnDownload">Download</button>
-      </div>
+      <div id="searchResults" class="search-results" hidden></div>
+      <p class="hint" id="offEstimate">Finding your location…</p>
+      <button class="btn primary big wide" id="btnDownload">Download this area</button>
+      <input id="offName" type="text" placeholder="Name (optional, e.g. North farm)" style="margin-top:10px">
       <div class="progress" id="offProgress" hidden><div></div></div>
       <div id="areaList"></div>
     </div>

@@ -29,8 +29,11 @@ plan with coordinate schedules** (PDF), and **DXF (AutoCAD), CSV, KML, GPX and G
 
 ## 3. Before going to a site with no network
 
-1. In the app tap **Offline maps**.
-2. Move and zoom the map so the dashed box covers your land plus a little around it. Name it, tap **Download**.
+1. In the app tap **Offline maps**. It opens straight at your current GPS position, on a satellite map with road and village names.
+   (Or type a village / town name, or "lat, lon", in the search box.)
+2. Scroll and zoom so the dashed box covers your land plus a little around it, then tap **Download this area**.
+   The area is named automatically after the nearest village (or type your own name).
+   Larger boxes download at slightly lower detail so the download stays manageable.
 3. **Test it:** turn on **Airplane Mode** (keep Location Services on), open the app from the icon, and check your area's map appears.
 
 ## 4. In the field
