@@ -47,7 +47,7 @@ export class Simulator {
     this.corners = shape.map(([x, y]) => offsetLatLon(center.lat, center.lon, x, y));
     this.pos = { ...this.corners[0] };
     this.target = 0; this.moving = false; this.loop = false;
-    this.bx = 0; this.by = 0; this.acc = 4; this.alt = 120;
+    this.bx = 0; this.by = 0; this.acc = 4; this.alt = 120; this.accMin = 3; this.accMax = 7;
     this.timer = setInterval(() => this.tick(), 1000);
     setTimeout(() => this.tick(), 200);
   }
@@ -70,7 +70,7 @@ export class Simulator {
       }
     }
     this.bx = this.bx * 0.97 + gauss() * 0.18; this.by = this.by * 0.97 + gauss() * 0.18;
-    this.acc = Math.min(7, Math.max(3, this.acc + gauss() * 0.25));
+    this.acc = Math.min(this.accMax, Math.max(this.accMin, this.acc + gauss() * 0.25));
     const p = offsetLatLon(this.pos.lat, this.pos.lon, this.bx + gauss() * 0.7, this.by + gauss() * 0.7);
     emit({ lat: p.lat, lon: p.lon, acc: +this.acc.toFixed(1), alt: this.alt + gauss() * 2, altAcc: 8,
       speed: this.moving ? 1.4 : 0, heading: null, t: Date.now(), simulated: true });

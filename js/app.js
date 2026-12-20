@@ -6,8 +6,9 @@ import * as OFF from './offline.js';
 import * as T from './terrain.js';
 import * as R from './report.js';
 import * as X from './export.js';
+import * as A from './adjust.js';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let cfg = S.settings();
@@ -60,7 +61,7 @@ async function back() {
 $('btnBack').onclick = back;
 
 // Walked tracks: GPS errors are correlated over ~25 m of walking, so neighbouring points are not independent.
-const parcelOpts = s => s.method === 'walk' ? { corrLen: 25 } : {};
+const parcelOpts = A.parcelOpts;
 const stationLabel = k => k < 26 ? String.fromCharCode(65 + k) : String.fromCharCode(64 + Math.floor(k / 26)) + String.fromCharCode(65 + k % 26);
 
 function makeMap(el, opts = {}) {
@@ -102,7 +103,7 @@ async function renderHome() {
 
   const done = list.filter(s => s.status === 'complete');
   $('surveyList').innerHTML = done.length ? done.map(s => {
-    const P = G.computeParcel(s.stations, parcelOpts(s));
+    let P = null; try { P = A.adjustSurvey(s)?.P; } catch {}
     return `<button class="survey-item" data-id="${s.id}">${shapeThumb(s.stations)}<div class="meta"><b>${esc(s.project.name || 'Untitled survey')}</b>
       <small>${R.fmtDate(s.created)} · ${s.stations.length} stations ${s.practice ? '<span class="badge practice">Practice</span>' : ''}</small></div>
       <div class="area">${P ? R.fmtArea(P.area, cfg.primaryArea) : '—'}</div></button>`;
@@ -272,7 +273,8 @@ async function startRun(survey) {
   mapSurvey.setView(startView ? [startView.lat, startView.lon] : [20, 0], startView ? 18 : 2);
   setTimeout(() => mapSurvey.invalidateSize(), 60);
   if (run?.layers) run.layers.remove();
-  run = { survey, phase: 'warmup', follow: true, goodStreak: 0, recorder: null, layers: L.layerGroup().addTo(mapSurvey), actSig: '' };
+  run = { survey, phase: 'warmup', follow: true, goodStreak: 0, recorder: null, layers: L.layerGroup().addTo(mapSurvey), actSig: '',
+    accLimit: cfg.maxAcc, warmStart: Date.now(), recent: [], pendingOffset: null };
   run.stnLayer = L.layerGroup().addTo(run.layers);
   run.poly = L.polyline([], { color: '#ff3b3b', weight: 3 }).addTo(run.layers);
   run.closing = L.polyline([], { color: '#ff3b3b', weight: 2, dashArray: '6 6', opacity: 0.8 }).addTo(run.layers);
@@ -314,9 +316,10 @@ function onRunFix(f) {
   if (f) {
     run.me.setLatLng([f.lat, f.lon]); run.accCircle.setLatLng([f.lat, f.lon]).setRadius(f.acc);
     if (run.follow) panAboveSheet(f);
-    run.goodStreak = f.acc <= cfg.maxAcc ? run.goodStreak + 1 : 0;
+    run.goodStreak = f.acc <= run.accLimit ? run.goodStreak + 1 : 0;
+    run.recent.push(f); while (run.recent.length && f.t - run.recent[0].t > 10000) run.recent.shift();
     if (run.phase === 'warmup' && run.goodStreak >= 3) { run.phase = 'ready'; if (navigator.vibrate) navigator.vibrate(80); }
-    if (run.phase === 'walking' && f.acc <= cfg.maxAcc) {
+    if (run.phase === 'walking' && f.acc <= run.accLimit) {
       const tr = run.survey.track, lastP = tr[tr.length - 1];
       if (!lastP || G.quickDist({ lat: lastP[0], lon: lastP[1] }, f) >= 1.0) {
         tr.push([+f.lat.toFixed(8), +f.lon.toFixed(8), f.acc, f.t, 0]);
@@ -358,8 +361,14 @@ function updateGuide() {
   if (!run) return;
   const s = run.survey, f = GPS.lastFix(), st = s.stations, sim = GPS.simulator();
   const fresh = f && Date.now() - f.t < 6000;
-  const good = fresh && f.acc <= cfg.maxAcc;
+  const good = fresh && f.acc <= run.accLimit;
+  const usable = fresh && f.acc <= 60;            // weak but still worth recording (with a warning)
+  const weak = fresh && f.acc > cfg.maxAcc;
   const accTxt = f ? `±${f.acc.toFixed(1)} m` : '—';
+  const waited = (Date.now() - run.warmStart) / 1000;
+  const acceptWeak = () => { run.accLimit = Math.max(cfg.maxAcc, Math.ceil(f.acc * 1.5)); run.goodStreak = 3; if (run.phase === 'warmup') run.phase = 'ready'; updateGuide(); };
+  const weakTxt = weak ? `<br><b style="color:var(--warn,#b26a00)">Weak GPS (±${Math.round(f.acc)} m).</b> Keep still for the full time at each corner. Afterwards, add tape-measured side lengths in <b>Corrections</b> for a much more accurate area.` : '';
+  const offTxt = weakTxt + (run.pendingOffset ? `<br><b>Offset:</b> corner is ${R.fmtDist(run.pendingOffset.dist, cfg.distUnit)} away at ${G.fmtBearing(run.pendingOffset.bearing)} from where you stand.` : '');
   const nextId = stationLabel(st.length);
   $('recBox').hidden = !(run.phase === 'recording' || run.phase === 'closure-recording' || run.phase === 'walk-corner');
   const simNote = (txt) => sim ? `<br><span class="badge practice">Practice</span> ${txt}` : '';
@@ -380,30 +389,40 @@ function updateGuide() {
 
   const ph = run.phase;
   if (ph === 'warmup') {
+    const stuck = waited > 30 && f && f.acc > cfg.maxAcc;
     guide('Getting ready', 'Waiting for an accurate GPS position',
-      `Stand in the open, away from trees and walls. Hold the phone flat, screen facing up.<br>Accuracy now: <b>${accTxt}</b> (need ±${cfg.maxAcc} m or better).` +
+      `Stand in the open, away from trees and walls. Hold the phone flat, screen facing up.<br>Accuracy now: <b>${accTxt}</b> (target ±${cfg.maxAcc} m or better).` +
       (GPS.gpsError() ? `<br><b style="color:var(--bad)">${esc(GPS.gpsError())}</b>` : '') +
+      (f && f.acc > 100 ? '<br><b style="color:var(--bad)">Very low accuracy:</b> turn on <b>Precise Location</b>: iPhone Settings → Privacy &amp; Security → Location Services → Safari Websites → Precise Location ON.' : '') +
+      (stuck && f.acc <= 100 ? `<br><b>Still ±${Math.round(f.acc)} m?</b> Walk to the most open spot, wait 1–2 minutes, and check <b>Precise Location</b> is on for Safari Websites. You can also continue now — every corner will be averaged and the report states the accuracy.` : '') +
       (!navigator.onLine ? '<br>No network: the first GPS fix can take 1–3 minutes. That is normal.' : '') +
       (!run.awake ? '<br><b>Tip:</b> set Settings → Display → Auto-Lock to <b>Never</b> during the survey.' : ''));
-    return setActions([{ id: 'wait', label: 'Waiting for GPS…', cls: 'span', disabled: true, on: () => {} }, pauseBtn]);
+    return setActions([
+      ...(usable && (waited > 30 || weak) ? [{ id: 'weak', label: `Continue with ±${Math.round(f.acc)} m`, cls: 'primary span', on: acceptWeak }]
+        : [{ id: 'wait', label: 'Waiting for GPS…', cls: 'span', disabled: true, on: () => {} }]),
+      pauseBtn]);
   }
 
-  if (s.method === 'walk') return walkGuide({ f, good, accTxt, sim, simNote, pauseBtn });
+  if (s.method === 'walk') return walkGuide({ f, good, usable, acceptWeak, accTxt, sim, simNote, pauseBtn });
 
   if (ph === 'ready') {
     if (!st.length) guide('Corner A', 'Stand exactly on the first corner',
-      `Choose any corner of the boundary (a boundary stone or peg is ideal). Hold the phone directly above the mark and keep still, then tap <b>Record corner A</b>. Accuracy: <b>${accTxt}</b>.` + simNote('Simulated GPS is at corner A.'));
+      `Choose any corner of the boundary (a boundary stone or peg is ideal). Hold the phone directly above the mark and keep still, then tap <b>Record corner A</b>. Accuracy: <b>${accTxt}</b>.` +
+      `<br>Can't stand on the corner (wall, tree, water)? Tap <b>Not on corner?</b>. Blue dot right on your spot? <b>Mark now</b> records instantly.` + offTxt + simNote('Simulated GPS is at corner A.'));
     else {
       const d = f ? G.quickDist(st[st.length - 1], f) : 0;
       guide(`Corner ${nextId}`, `Walk to corner ${nextId}`,
         `Follow the boundary to the next point where it <b>changes direction</b> and stand on it. You are <b>${d.toFixed(1)} m</b> from ${st[st.length - 1].id}. Accuracy: <b>${accTxt}</b>.` +
-        (st.length >= 3 ? `<br>All corners done? Tap <b>Finish</b>.` : '') +
+        (st.length >= 3 ? `<br>All corners done? Tap <b>Finish</b>.` : '') + offTxt +
         simNote(sim && sim.moving ? `Walking to the next corner… ${sim.distanceToTarget().toFixed(0)} m to go.` : sim ? 'Arrived — tap Record.' : ''));
     }
     return setActions([
-      { id: 'rec', label: `Record corner ${nextId}`, cls: 'primary big span', disabled: !good, on: () => startRecording('station') },
+      { id: 'rec', label: good ? `Record corner ${nextId}` : usable ? `Record ${nextId} (weak GPS ±${Math.round(f.acc)} m)` : 'Waiting for GPS…',
+        cls: 'primary big span', disabled: !usable, on: () => { if (!good) acceptWeak(); startRecording('station'); } },
+      { id: 'now', label: 'Mark now', disabled: !usable, on: () => markNow() },
+      { id: 'off', label: run.pendingOffset ? `Offset ${R.fmtDist(run.pendingOffset.dist, cfg.distUnit)} ✓` : 'Not on corner?', on: () => openOffset() },
       ...(st.length ? [{ id: 'undo', label: `Undo ${st[st.length - 1].id}`, on: undoStation }] : []),
-      ...(st.length >= 3 ? [{ id: 'fin', label: 'Finish', cls: 'ok', on: () => { run.phase = 'closure-prompt'; sim?.walkTo(0); updateGuide(); } }] : []),
+      ...(st.length >= 3 ? [{ id: 'fin', label: 'Finish', cls: 'ok', on: () => { run.phase = 'closure-prompt'; run.pendingOffset = null; sim?.walkTo(0); updateGuide(); } }] : []),
       pauseBtn,
     ]);
   }
@@ -418,19 +437,19 @@ function updateGuide() {
       `Measuring the first corner again shows how far the GPS drifted during the survey. This check is printed on the survey report. You are <b>${d.toFixed(1)} m</b> from ${st[0].id}.` +
       simNote(sim && sim.moving ? `Walking back to A… ${sim.distanceToTarget().toFixed(0)} m to go.` : sim ? 'Arrived at A.' : ''));
     return setActions([
-      { id: 'close', label: `Record ${st[0].id} again`, cls: 'primary big span', disabled: !good, on: () => startRecording('closure') },
+      { id: 'close', label: `Record ${st[0].id} again`, cls: 'primary big span', disabled: !usable, on: () => { if (!good) acceptWeak(); startRecording('closure'); } },
       { id: 'skip', label: 'Skip check', on: () => finishSurvey() },
       { id: 'more', label: 'Add more corners', on: () => { run.phase = 'ready'; sim?.walkTo(st.length); updateGuide(); } },
     ]);
   }
 }
 
-function walkGuide({ f, good, accTxt, sim, simNote, pauseBtn }) {
+function walkGuide({ f, good, usable, acceptWeak, accTxt, sim, simNote, pauseBtn }) {
   const s = run.survey, tr = s.track, ph = run.phase;
   if (ph === 'ready') {
     guide('Walk the boundary', 'Stand at a corner to begin',
       `Walk slowly along the boundary line, keeping the phone flat. At sharp corners tap <b>Mark corner</b> and stand still for a few seconds. Accuracy: <b>${accTxt}</b>.`);
-    return setActions([{ id: 'go', label: 'Start walking', cls: 'primary big span', disabled: !good, on: () => {
+    return setActions([{ id: 'go', label: good ? 'Start walking' : usable ? `Start walking (weak GPS ±${Math.round(f.acc)} m)` : 'Waiting for GPS…', cls: 'primary big span', disabled: !usable, on: () => { if (!good) acceptWeak();
       run.phase = 'walking'; if (f) { tr.push([+f.lat.toFixed(8), +f.lon.toFixed(8), f.acc, f.t, 1]); run.trackLine.addLatLng([f.lat, f.lon]); }
       sim?.walkLoop(); S.saveSurvey(s); updateGuide(); } }, pauseBtn]);
   }
@@ -443,7 +462,7 @@ function walkGuide({ f, good, accTxt, sim, simNote, pauseBtn }) {
         : `Keep to the boundary line. Tap <b>Mark corner</b> at each sharp corner. Start point is <b>${dStart < 999 ? dStart.toFixed(0) : '—'} m</b> away. Accuracy: <b>${accTxt}</b>${!good ? ' — <b style="color:var(--bad)">poor, points are being skipped</b>' : ''}.` +
         simNote('The simulator walks around a demo field.'));
     return setActions([
-      { id: 'mark', label: 'Mark corner', cls: back ? '' : 'primary', disabled: !good, on: () => startRecording('walk-corner') },
+      { id: 'mark', label: 'Mark corner', cls: back ? '' : 'primary', disabled: !usable, on: () => { if (!good) acceptWeak(); startRecording('walk-corner'); } },
       { id: 'fin', label: 'Finish', cls: back ? 'ok big' : 'ok', disabled: tr.length < 5, on: () => finishSurvey() },
       pauseBtn,
     ]);
@@ -460,7 +479,7 @@ function startRecording(kind) {
   run.phase = kind === 'closure' ? 'closure-recording' : kind === 'walk-corner' ? 'walk-corner' : 'recording';
   const wasMoving = sim?.moving; if (sim && kind === 'walk-corner') sim.moving = false;
   run.recorder = new GPS.Recorder({
-    seconds, maxAcc: cfg.maxAcc,
+    seconds, maxAcc: run.accLimit,
     onProgress: p => {
       $('ring').style.setProperty('--p', Math.min(100, p.elapsed / p.seconds * 100));
       $('ringTxt').textContent = Math.max(0, Math.ceil(p.seconds - p.elapsed));
@@ -472,7 +491,8 @@ function startRecording(kind) {
       if (navigator.vibrate) navigator.vibrate([60, 40, 60]);
       if (kind === 'station') {
         const id = stationLabel(s.stations.length);
-        s.stations.push({ id, ...res });
+        s.stations.push({ id, ...res, ...(run.pendingOffset ? { offset: run.pendingOffset } : {}) });
+        run.pendingOffset = null;
         S.saveSurvey(s); drawStations();
         toast(`Corner ${id} saved · ±${res.acc.toFixed(1)} m · ${res.n} readings${res.weak ? ' (weak)' : ''}`);
         run.phase = 'ready'; sim?.next();
@@ -495,6 +515,75 @@ function startRecording(kind) {
   });
   $('ring').style.setProperty('--p', 0); $('ringTxt').textContent = seconds; $('recInfo').innerHTML = 'Starting…';
   updateGuide();
+}
+
+// Instant capture: average of the last few seconds of fixes (the blue dot is on the spot right now).
+function markNow() {
+  const s = run.survey, now = Date.now();
+  const lim = Math.max(run.accLimit, 25);
+  let pts = run.recent.filter(f => now - f.t <= 5000 && f.acc <= lim);
+  if (!pts.length) { const f = GPS.lastFix(); if (!f) return toast('No GPS position yet.'); pts = [f]; }
+  const res = GPS.averageSamples(pts);
+  res.samples = pts.map(p => [+p.lat.toFixed(8), +p.lon.toFixed(8), p.acc, p.t]);
+  res.instant = true;
+  const id = stationLabel(s.stations.length);
+  s.stations.push({ id, ...res, ...(run.pendingOffset ? { offset: run.pendingOffset } : {}) });
+  run.pendingOffset = null;
+  S.saveSurvey(s); drawStations();
+  if (navigator.vibrate) navigator.vibrate(60);
+  toast(`Corner ${id} marked instantly · ±${res.acc.toFixed(1)} m · ${res.n} reading${res.n > 1 ? 's' : ''}`);
+  GPS.simulator()?.next();
+  updateGuide();
+}
+
+// Compass (iPhone needs a permission tap). Calls back with magnetic heading in degrees.
+async function startCompass(cb) {
+  if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+    const r = await DeviceOrientationEvent.requestPermission();
+    if (r !== 'granted') throw new Error('Compass permission was not given.');
+  }
+  const h = e => { let hd = e.webkitCompassHeading; if (hd == null && e.absolute && e.alpha != null) hd = 360 - e.alpha; if (hd != null && isFinite(hd)) cb(hd); };
+  window.addEventListener('deviceorientation', h, true); window.addEventListener('deviceorientationabsolute', h, true);
+  return () => { window.removeEventListener('deviceorientation', h, true); window.removeEventListener('deviceorientationabsolute', h, true); };
+}
+
+// Ask for "corner is X m away in direction Y" (from where the phone is). Returns {dist (m), bearing (true °)} or null.
+async function askOffset(initial = {}, { compass = true, title = 'Corner offset' } = {}) {
+  const ft = cfg.distUnit === 'ft', f = ft ? 1 / G.FT : 1;
+  const dirs = [['N', 0], ['NE', 45], ['E', 90], ['SE', 135], ['S', 180], ['SW', 225], ['W', 270], ['NW', 315]];
+  let stopCompass = null, heading = null;
+  const p = modal(`<h3>${esc(title)}</h3>
+    <p>Stand where you can (with good GPS) and tell the app where the real corner is from you.</p>
+    <label>Distance to the corner (${ft ? 'feet' : 'metres'})<input id="oDist" type="number" inputmode="decimal" step="0.1" min="0" value="${initial.dist ? (initial.dist * f).toFixed(2) : ''}"></label>
+    <label>Direction to the corner (bearing °, 0 = north)<input id="oBear" type="number" inputmode="decimal" step="1" min="0" max="360" value="${initial.bearing != null ? Math.round(initial.bearing) : ''}"></label>
+    ${compass ? `<button class="btn wide" id="oCompass" type="button">🧭 Point phone at the corner &amp; capture</button><div class="hint" id="oHead"></div>` : ''}
+    <div class="dir-grid">${dirs.map(([n, b]) => `<button class="btn sm" type="button" data-b="${b}">${n}</button>`).join('')}</div>`,
+    [{ label: 'Cancel', value: false }, ...(initial.dist ? [{ label: 'Remove offset', value: 'remove', cls: 'danger' }] : []), { label: 'Save', value: true, cls: 'primary' }]);
+  $('modalCard').querySelectorAll('[data-b]').forEach(b => b.onclick = () => { $('oBear').value = b.dataset.b; });
+  const cbtn = $('oCompass');
+  if (cbtn) cbtn.onclick = async () => {
+    if (heading != null && stopCompass) { $('oBear').value = Math.round(G.norm360(heading + (cfg.declination || 0))); $('oHead').textContent = 'Direction captured.'; return; }
+    try {
+      stopCompass = await startCompass(hd => { heading = hd; $('oHead').innerHTML = `Compass: <b>${Math.round(G.norm360(hd + (cfg.declination || 0)))}°</b> — hold the phone flat, top edge pointing at the corner, then tap the button again.`; });
+      cbtn.textContent = '🧭 Capture this direction';
+      setTimeout(() => { if (heading == null) $('oHead').textContent = 'No compass reading on this device — type the bearing or pick a direction.'; }, 2500);
+    } catch (e) { $('oHead').textContent = e.message; }
+  };
+  const v = await p;
+  stopCompass?.();
+  if (v === 'remove') return { remove: true };
+  if (!v) return null;
+  const dist = parseFloat($('oDist').value) / f, bearing = parseFloat($('oBear').value);
+  if (!(dist > 0) || !isFinite(bearing)) { toast('Enter both a distance and a direction.'); return null; }
+  return { dist, bearing: G.norm360(bearing), method: heading != null ? 'compass' : 'entered' };
+}
+
+async function openOffset() {
+  const r = await askOffset(run.pendingOffset || {});
+  if (!r) return;
+  run.pendingOffset = r.remove ? null : r;
+  run.actSig = ''; updateGuide();
+  if (!r.remove) toast('Offset saved — now record or mark this corner.');
 }
 
 async function undoStation() {
@@ -558,30 +647,44 @@ async function finishSurvey() {
 }
 
 // ---------------- RESULT ----------------
-let mapResult;
-async function loadTerrain(s) {
-  if (terrainCache.has(s.id)) return terrainCache.get(s.id);
-  const t = await Promise.race([T.analyse(s.stations), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 20000))]);
-  terrainCache.set(s.id, t);
+let mapResult, dragMode = false;
+// The corrected survey (same object shape as a survey, stations moved to their corrected positions).
+function correctedView(s) {
+  const Ad = A.adjustSurvey(s);
+  return { Ad, sc: { ...s, stations: Ad.corrected, adjustment: Ad.corrected_ ? Ad : null }, P: Ad.P };
+}
+async function loadTerrain(sc) {
+  const key = sc.id + ':' + sc.stations.map(p => p.lat.toFixed(6) + ',' + p.lon.toFixed(6)).join(';');
+  if (terrainCache.has(key)) return terrainCache.get(key);
+  const t = await Promise.race([T.analyse(sc.stations), new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 20000))]);
+  terrainCache.set(key, t);
   return t;
 }
-function renderResult(id) {
+function renderResult(id, keepView = false) {
   const s = S.getSurvey(id);
   if (!s) { stack.pop(); return render(); }
   $('title').textContent = s.project.name || 'Survey result';
-  const P = G.computeParcel(s.stations, parcelOpts(s));
+  const { Ad, sc, P } = correctedView(s);
+  const Praw = Ad.Praw, corr = Ad.corrected_;
   if (!mapResult) mapResult = makeMap('mapResult', { zoomControl: true });
   setTimeout(() => mapResult.invalidateSize(), 50);
   if (mapResult._lg) mapResult._lg.remove();
   const lg = mapResult._lg = L.layerGroup().addTo(mapResult);
-  const ll = s.stations.map(p => [p.lat, p.lon]);
-  L.polygon(ll, { color: '#ff3b3b', weight: 3, fillOpacity: 0.12 }).addTo(lg);
-  s.stations.forEach((p, i) => {
-    L.marker([p.lat, p.lon], { icon: L.divIcon({ className: '', html: `<div class="stn-label">${esc(p.id)}</div>`, iconSize: null, iconAnchor: [9, 10] }) }).addTo(lg);
-    const q = s.stations[(i + 1) % s.stations.length];
-    if (s.stations.length <= 40) L.marker([(p.lat + q.lat) / 2, (p.lon + q.lon) / 2], { icon: L.divIcon({ className: '', html: `<div class="len-label">${R.fmtDist(P.lines[i].length, cfg.distUnit)}</div>`, iconSize: null, iconAnchor: [24, 9] }), interactive: false }).addTo(lg);
+  const ll = sc.stations.map(p => [p.lat, p.lon]);
+  if (corr) L.polygon(s.stations.map(p => [p.lat, p.lon]), { color: '#ffffff', weight: 2, dashArray: '6 6', fill: false, opacity: 0.9, interactive: false }).addTo(lg);
+  L.polygon(ll, { color: '#ff3b3b', weight: 3, fillOpacity: 0.12, interactive: false }).addTo(lg);
+  sc.stations.forEach((p, i) => {
+    const mk = L.marker([p.lat, p.lon], { draggable: dragMode, autoPan: true,
+      icon: L.divIcon({ className: '', html: `<div class="stn-label ${dragMode ? 'drag' : ''}">${esc(p.id)}</div>`, iconSize: null, iconAnchor: [9, 10] }) }).addTo(lg);
+    if (dragMode) mk.on('dragend', e => {
+      const q = e.target.getLatLng();
+      s.stations[i].manual = { lat: q.lat, lon: q.lng };
+      S.saveSurvey(s); renderResult(id, true); toast(`Corner ${p.id} moved — corrected area updated`);
+    });
+    const q = sc.stations[(i + 1) % sc.stations.length];
+    if (sc.stations.length <= 40) L.marker([(p.lat + q.lat) / 2, (p.lon + q.lon) / 2], { icon: L.divIcon({ className: '', html: `<div class="len-label">${R.fmtDist(P.lines[i].length, cfg.distUnit)}</div>`, iconSize: null, iconAnchor: [24, 9] }), interactive: false }).addTo(lg);
   });
-  mapResult.fitBounds(L.latLngBounds(ll), { padding: [40, 40] });
+  if (!keepView) mapResult.fitBounds(L.latLngBounds(ll), { padding: [40, 40] });
 
   const prim = cfg.primaryArea, other = cfg.areaUnits.filter(u => u !== prim);
   const r95 = st => st.acc * G.ACC_TO_SIGMA * G.SIGMA_TO_R95;
@@ -595,26 +698,77 @@ function renderResult(id) {
     const okC = s.closure.dist <= Math.max(3, medAcc * 1.5);
     notes += `<div class="${okC ? 'okbox' : 'warnbox'}"><b>Closure check ${okC ? 'passed' : 'high'}:</b> re-measured ${s.stations[0].id} was ${s.closure.dist.toFixed(2)} m from the first reading (1 : ${Math.round(P.perimeter / Math.max(s.closure.dist, 0.01)).toLocaleString()}).${okC ? '' : ' GPS conditions changed during the survey; consider re-surveying in more open conditions.'}</div>`;
   }
+  const diff = P.area - Praw.area;
+  const compare = corr ? `<div class="compare">
+      <div><span>As measured (GPS only)</span><b>${R.fmtArea(Praw.area, prim)}</b><small>± ${R.fmtArea(Praw.sigmaArea * 1.96, prim)}</small></div>
+      <div class="hl"><span>Corrected</span><b>${R.fmtArea(P.area, prim)}</b><small>± ${R.fmtArea(P.sigmaArea * 1.96, prim)}</small></div>
+      <div><span>Difference</span><b>${diff >= 0 ? '+' : '−'}${R.fmtArea(Math.abs(diff), prim)}</b><small>${(diff / Praw.area * 100).toFixed(2)}%</small></div>
+    </div><ul class="corr-notes">${Ad.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : '';
+
+  const ft = cfg.distUnit === 'ft', uf = ft ? 1 / G.FT : 1, ul = ft ? 'ft' : 'm';
+  const tapes = s.tapes || {};
+  const corrRows = s.stations.map((x, i) => {
+    const what = x.manual ? 'Placed on map' : x.offset?.dist > 0 ? `Offset ${R.fmtDist(x.offset.dist, cfg.distUnit)} @ ${Math.round(x.offset.bearing)}°` : x.instant ? 'Marked instantly' : '—';
+    return `<tr><td><b>${esc(x.id)}</b></td><td>${what}</td><td class="r">${corr ? Ad.shifts[i].toFixed(2) + ' m' : '—'}</td><td class="r"><button class="btn sm" data-edit="${i}">Edit</button></td></tr>`;
+  }).join('');
 
   $('resultBody').innerHTML = `
-    <div class="area-hero"><div class="k">Area ${s.practice ? '<span class="badge practice">Practice</span>' : ''}</div>
+    <div class="area-hero"><div class="k">${corr ? 'Corrected area' : 'Area'} ${s.practice ? '<span class="badge practice">Practice</span>' : ''}</div>
       <div class="v">${R.fmtArea(P.area, prim)}</div>
       <div class="pm">± ${R.fmtArea(P.sigmaArea * 1.96, prim)} (95%) · Perimeter ${R.fmtDist(P.perimeter, cfg.distUnit)} · ${s.stations.length} stations</div>
       <div class="units">${other.map(u => `<div>${G.AREA_UNITS[u].label}<b>${G.fmtNum(R.areaIn(P.area, u), u === 'ha' || u === 'acre' ? 4 : u === 'sqm' || u === 'sqft' ? 0 : 2)}</b></div>`).join('')}</div>
+      ${compare}
     </div>
     ${notes}
     <div class="btn-grid mt"><button class="btn primary big span" id="rReport">View survey report (PDF)</button></div>
-    <h2 class="sec">Boundary lines</h2>
-    <table class="mini"><thead><tr><th>Line</th><th>Bearing (grid)</th><th class="r">Length</th></tr></thead><tbody>
-      ${P.lines.map(l => `<tr><td><b>${esc(l.from)}–${esc(l.to)}</b></td><td>${G.fmtBearing(l.gridBearing)}</td><td class="r">${R.fmtDist(l.length, cfg.distUnit)}</td></tr>`).join('')}
+
+    <h2 class="sec">Corrections</h2>
+    <div class="card corr">
+      <p class="hint" style="margin-top:0">Improve the GPS result with what you know on the ground. The report shows both the measured and the corrected survey.</p>
+      <b>1. Corners</b>
+      <p class="hint">Line a corner up with a boundary stone on the satellite image, or enter how far you stood from it.</p>
+      <button class="btn wide ${dragMode ? 'primary' : ''}" id="rDrag">${dragMode ? '✓ Done moving corners' : '✥ Drag corners on the map'}</button>
+      <table class="mini" style="margin-top:10px"><thead><tr><th>Stn</th><th>Correction</th><th class="r">Moved</th><th></th></tr></thead><tbody>${corrRows}</tbody></table>
+
+      <b class="mt" style="display:block">2. Walked inside / outside the boundary</b>
+      <p class="hint">If you walked along a fence or hedge some distance from the true line, enter that distance. The whole boundary is moved by it.</p>
+      <div class="row gap">
+        <select id="rBoSide"><option value="1" ${(s.boundaryOffset || 0) >= 0 ? 'selected' : ''}>I was inside by</option><option value="-1" ${(s.boundaryOffset || 0) < 0 ? 'selected' : ''}>I was outside by</option></select>
+        <input id="rBo" type="number" inputmode="decimal" step="0.1" min="0" placeholder="0" value="${s.boundaryOffset ? (Math.abs(s.boundaryOffset) * uf).toFixed(2) : ''}" style="max-width:110px">
+        <span>${ul}</span>
+      </div>
+
+      <b class="mt" style="display:block">3. Measured side lengths (tape / documents)</b>
+      <p class="hint">Enter any sides you measured with a tape (or know from records). A least-squares adjustment fits the corners to them, combined with the GPS positions.</p>
+      <table class="mini"><thead><tr><th>Side</th><th class="r">GPS</th><th class="r">Measured (${ul})</th></tr></thead><tbody>
+        ${Praw.lines.map((l, i) => `<tr><td><b>${esc(l.from)}–${esc(l.to)}</b></td><td class="r">${(l.length * uf).toFixed(2)}</td>
+          <td class="r"><input class="tape" data-i="${i}" type="number" inputmode="decimal" step="0.01" min="0" value="${tapes[i] ? (tapes[i] * uf).toFixed(2) : ''}" placeholder="—"></td></tr>`).join('')}
+      </tbody></table>
+      <b class="mt" style="display:block;font-size:14px">Diagonals (optional, makes the shape rigid)</b>
+      <table class="mini"><tbody>
+        ${Object.entries(tapes).filter(([k]) => k.startsWith('d')).map(([k, d]) => { const [a, b] = k.slice(1).split('-').map(Number);
+          return `<tr><td><b>${esc(s.stations[a]?.id)}–${esc(s.stations[b]?.id)}</b></td><td class="r"><input class="tape" data-i="${k}" type="number" inputmode="decimal" step="0.01" min="0" value="${(d * uf).toFixed(2)}"></td><td class="r"><button class="btn sm" data-deldiag="${k}">✕</button></td></tr>`; }).join('')}
+      </tbody></table>
+      ${s.stations.length >= 4 ? `<div class="row gap" style="margin-top:6px">
+        <select id="rDa">${s.stations.map((x, i) => `<option value="${i}">${esc(x.id)}</option>`).join('')}</select> to
+        <select id="rDb">${s.stations.map((x, i) => `<option value="${i}" ${i === 2 ? 'selected' : ''}>${esc(x.id)}</option>`).join('')}</select>
+        <input id="rDd" type="number" inputmode="decimal" step="0.01" min="0" placeholder="${ul}" style="max-width:90px">
+        <button class="btn sm" id="rDadd" type="button">Add</button></div>` : ''}
+      ${Ad.tapes.length ? `<p class="hint">After adjustment: ${Ad.tapes.map(t => `${t.line} ${(t.adjusted * uf).toFixed(2)} ${ul} (GPS was ${(t.gps * uf).toFixed(2)})`).join(' · ')}</p>` : ''}
+      <div class="btn-grid mt"><button class="btn primary" id="rApply">Apply corrections</button><button class="btn" id="rReset" ${corr ? '' : 'disabled'}>Reset all</button></div>
+    </div>
+
+    <h2 class="sec">Boundary lines ${corr ? '(corrected)' : ''}</h2>
+    <table class="mini"><thead><tr><th>Line</th><th>Bearing (grid)</th><th class="r">Length</th>${corr ? '<th class="r">GPS only</th>' : ''}</tr></thead><tbody>
+      ${P.lines.map((l, i) => `<tr><td><b>${esc(l.from)}–${esc(l.to)}</b></td><td>${G.fmtBearing(l.gridBearing)}</td><td class="r">${R.fmtDist(l.length, cfg.distUnit)}</td>${corr ? `<td class="r">${R.fmtDist(Praw.lines[i].length, cfg.distUnit)}</td>` : ''}</tr>`).join('')}
     </tbody></table>
-    <h2 class="sec">Stations</h2>
+    <h2 class="sec">Stations ${corr ? '(corrected)' : ''}</h2>
     <table class="mini"><thead><tr><th>Stn</th><th>Latitude, longitude</th><th class="r">±95%</th><th class="r">Obs.</th></tr></thead><tbody>
-      ${s.stations.map(x => `<tr><td><b>${esc(x.id)}</b></td><td>${x.lat.toFixed(7)}, ${x.lon.toFixed(7)}</td><td class="r">${r95(x).toFixed(1)} m</td><td class="r">${x.n || 1}</td></tr>`).join('')}
+      ${sc.stations.map(x => `<tr><td><b>${esc(x.id)}</b></td><td>${x.lat.toFixed(7)}, ${x.lon.toFixed(7)}</td><td class="r">${r95(x).toFixed(1)} m</td><td class="r">${x.n || 1}</td></tr>`).join('')}
     </tbody></table>
     <h2 class="sec">Topography</h2>
     <div id="terrainBox"><p class="hint">Loading elevation data…</p></div>
-    <h2 class="sec">Export</h2>
+    <h2 class="sec">Export ${corr ? '(corrected survey)' : ''}</h2>
     <div class="btn-grid">
       <button class="btn" data-x="dxf">DXF (AutoCAD)</button><button class="btn" data-x="csv">CSV (coordinates)</button>
       <button class="btn" data-x="kml">KML (Google Earth)</button><button class="btn" data-x="gpx">GPX (Garmin)</button>
@@ -624,18 +778,55 @@ function renderResult(id) {
     <div class="btn-grid"><button class="btn" id="rEdit">Edit details</button><button class="btn danger" id="rDel">Delete survey</button></div>`;
   $('rReport').onclick = () => show('report', { data: s.id });
   $('rEdit').onclick = () => editDetails(s);
+  $('rDrag').onclick = () => { dragMode = !dragMode; renderResult(id, true); if (dragMode) { toast('Drag a corner label to the exact boundary mark'); $('mapResult').scrollIntoView({ behavior: 'smooth' }); } };
+  $('resultBody').querySelectorAll('[data-edit]').forEach(b => b.onclick = async () => {
+    const st = s.stations[+b.dataset.edit];
+    const r = await askOffset(st.offset || {}, { compass: false, title: `Corner ${st.id}: offset from where GPS was recorded` });
+    if (!r) return;
+    if (r.remove) delete st.offset; else { st.offset = r; delete st.manual; }
+    S.saveSurvey(s); renderResult(id, true); toast('Corrected area updated');
+  });
+  if (s.stations.some(x => x.manual)) {
+    $('rDrag').insertAdjacentHTML('afterend', '<button class="btn wide" id="rClearMan" style="margin-top:8px">Undo map placements</button>');
+    $('rClearMan').onclick = () => { s.stations.forEach(x => delete x.manual); S.saveSurvey(s); renderResult(id, true); };
+  }
+  const addDiag = () => {
+    const a = +$('rDa').value, b = +$('rDb').value, d = parseFloat($('rDd').value);
+    const n = s.stations.length;
+    if (a === b || (a + 1) % n === b || (b + 1) % n === a) { toast('Pick two corners that are not next to each other.'); return false; }
+    if (!(d > 0)) { toast('Enter the measured diagonal length.'); return false; }
+    s.tapes = s.tapes || {}; s.tapes[`d${Math.min(a, b)}-${Math.max(a, b)}`] = +(d / uf).toFixed(3); return true;
+  };
+  if ($('rDadd')) $('rDadd').onclick = () => { if (addDiag()) $('rApply').click(); };
+  $('resultBody').querySelectorAll('[data-deldiag]').forEach(b => b.onclick = () => { delete s.tapes[b.dataset.deldiag]; S.saveSurvey(s); renderResult(id, true); });
+  $('rApply').onclick = () => {
+    const v = parseFloat($('rBo').value);
+    s.boundaryOffset = v > 0 ? +(v / uf * +$('rBoSide').value).toFixed(3) : 0;
+    const t = {};
+    const shown = new Set([...$('resultBody').querySelectorAll('input.tape')].map(i => i.dataset.i));
+    Object.entries(s.tapes || {}).forEach(([k, d]) => { if (!shown.has(k)) t[k] = d; });   // just-added diagonal
+    $('resultBody').querySelectorAll('input.tape').forEach(inp => { const d = parseFloat(inp.value); if (d > 0) t[inp.dataset.i] = +(d / uf).toFixed(3); });
+    s.tapes = t;
+    try { A.adjustSurvey(s); } catch (e) { return toast('Could not apply: ' + e.message); }
+    S.saveSurvey(s); renderResult(id, true); toast('Corrections applied');
+  };
+  $('rReset').onclick = async () => {
+    if (!await confirmBox('Reset corrections?', 'All offsets, map placements, the boundary offset and measured lengths will be removed. The GPS measurements stay.', 'Reset', 'danger')) return;
+    s.stations.forEach(x => { delete x.manual; delete x.offset; }); s.boundaryOffset = 0; s.tapes = {};
+    S.saveSurvey(s); renderResult(id, true);
+  };
   $('rDel').onclick = async () => {
     if (!await confirmBox('Delete survey?', `“${esc(s.project.name || 'Untitled survey')}” will be permanently removed from this phone. Export a backup first if you may need it.`, 'Delete', 'danger')) return;
     S.deleteSurvey(s.id); toast('Survey deleted'); back();
   };
   $('resultBody').querySelectorAll('[data-x]').forEach(b => b.onclick = async () => {
-    let t = null; try { t = await loadTerrain(s); } catch {}
-    const f = { dxf: X.toDXF, csv: X.toCSV, kml: X.toKML, gpx: X.toGPX, geojson: X.toGeoJSON }[b.dataset.x](s, P, t);
+    let t = null; try { t = await loadTerrain(sc); } catch {}
+    const f = { dxf: X.toDXF, csv: X.toCSV, kml: X.toKML, gpx: X.toGPX, geojson: X.toGeoJSON }[b.dataset.x](sc, P, t);
     const r = await X.shareFile(f); if (r === 'downloaded') toast(`Saved ${f.name}`);
   });
 
-  loadTerrain(s).then(t => {
-    if (S.getSurvey(id) == null || stack[stack.length - 1].data !== id) return;
+  loadTerrain(sc).then(t => {
+    if (S.getSurvey(id) == null || stack[stack.length - 1].data !== id || mapResult._lg !== lg) return;
     const st = t.stats;
     const cl = L.layerGroup().addTo(lg);
     t.contours.levels.forEach(lv => {
@@ -651,7 +842,7 @@ function renderResult(id) {
       <div class="tabs3d"><button class="btn sm" data-ex="1">×1</button><button class="btn sm" data-ex="2">×2</button><button class="btn sm primary" data-ex="3">×3</button><button class="btn sm" data-ex="5">×5</button><button class="btn sm" data-ex="10">×10</button></div>
       <canvas class="terrain3d" id="cv3d"></canvas>
       <p class="hint">Contours (yellow on the map) and the 3D model come from a public elevation model (~${t.grid.sourceRes.toFixed(0)} m grid). They show the lie of the land; they are not field-measured levels.</p>`;
-    const v = T.render3D($('cv3d'), t, s.stations, { ex: 3 });
+    const v = T.render3D($('cv3d'), t, sc.stations, { ex: 3 });
     $('terrainBox').querySelectorAll('[data-ex]').forEach(b => b.onclick = () => {
       $('terrainBox').querySelectorAll('[data-ex]').forEach(x => x.classList.toggle('primary', x === b)); v.setExaggeration(+b.dataset.ex); });
   }).catch(() => {
@@ -674,10 +865,10 @@ async function editDetails(s) {
 
 // ---------------- REPORT ----------------
 async function renderReport(id) {
-  const s = S.getSurvey(id), P = G.computeParcel(s.stations, parcelOpts(s));
+  const s = S.getSurvey(id), { Ad, sc, P } = correctedView(s);
   $('report').innerHTML = '<p class="hint" style="padding:20px">Preparing report…</p>';
-  let t = null; try { t = await loadTerrain(s); } catch {}
-  $('report').innerHTML = R.buildReport(s, P, t, cfg);
+  let t = null; try { t = await loadTerrain(sc); } catch {}
+  $('report').innerHTML = R.buildReport(sc, P, t, cfg, Ad);
   document.title = `${s.project.name || 'Survey'} — ${R.drawingNo(s)}`;
 }
 $('btnPrint').onclick = () => window.print();
@@ -699,9 +890,11 @@ async function renderSettings() {
     <h2 class="sec">Accuracy</h2>
     <div class="grid2">
       <label>Time on each corner<select id="sSecs">${[15, 30, 60, 90, 120].map(v => opt(v, cfg.cornerSeconds, v + ' seconds')).join('')}</select></label>
-      <label>Required GPS accuracy<select id="sAcc">${[5, 8, 10, 15, 20].map(v => opt(v, cfg.maxAcc, '±' + v + ' m or better')).join('')}</select></label>
+      <label>Required GPS accuracy<select id="sAcc">${[5, 8, 10, 15, 20, 25, 30].map(v => opt(v, cfg.maxAcc, '±' + v + ' m or better')).join('')}</select></label>
     </div>
-    <p class="hint">Longer corner times give steadier averages. 60 s per corner is a good choice when accuracy matters most.</p>
+    <p class="hint">Longer corner times give steadier averages. 60 s per corner is a good choice when accuracy matters most. If your phone rarely gets below ±10 m, use ±20 m: readings are weighted by accuracy and the report states it honestly.</p>
+    <label>Magnetic declination for the compass (° east positive)<input id="sDecl" type="number" step="0.1" value="${cfg.declination || 0}"></label>
+    <p class="hint">India ≈ 0° to −1°; look up your area on a declination map if you use corner offsets far from India.</p>
     <label class="check"><input type="checkbox" id="sPractice" ${cfg.practice ? 'checked' : ''}> Practice mode on by default</label>
     <h2 class="sec">Backup</h2>
     <p class="hint">Surveys are stored only on this phone. Export a backup file (to Files, iCloud Drive or email) regularly.</p>
@@ -717,7 +910,8 @@ async function renderSettings() {
     </div>`;
   const save = () => {
     cfg = { ...cfg, surveyor: $('sSurveyor').value.trim(), company: $('sCompany').value.trim(), distUnit: $('sDist').value,
-      primaryArea: $('sArea').value, cornerSeconds: +$('sSecs').value, maxAcc: +$('sAcc').value, practice: $('sPractice').checked };
+      primaryArea: $('sArea').value, cornerSeconds: +$('sSecs').value, maxAcc: +$('sAcc').value, practice: $('sPractice').checked,
+      declination: parseFloat($('sDecl').value) || 0, accChosen: cfg.accChosen || +$('sAcc').value !== 20 };
     S.saveSettings(cfg);
   };
   $('settingsBody').querySelectorAll('input,select').forEach(el => el.addEventListener('change', save));
@@ -735,8 +929,15 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').then(() => {
     navigator.serviceWorker.ready.then(() => { if (stack[stack.length - 1]?.name === 'home') renderHome(); });
   }).catch(e => console.warn('SW registration failed', e));
+  // A new version took over: reload straight away on the home screen, never in the middle of a survey.
+  const hadController = !!navigator.serviceWorker.controller;
   let reloaded = false;
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (stack[stack.length - 1]?.name === 'home') renderHome(); if (!reloaded) { reloaded = true; } });
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded) { if (stack[stack.length - 1]?.name === 'home') renderHome(); return; }
+    const reloadNow = () => { if (reloaded) return; reloaded = true; location.reload(); };
+    if (stack[stack.length - 1]?.name === 'home' && !run) { toast('App updated — reloading…'); setTimeout(reloadNow, 800); }
+    else toast('App update ready — it will apply next time you open the app.');
+  });
 }
 window.addEventListener('online', () => stack[stack.length - 1]?.name === 'home' && renderHome());
 show('home');

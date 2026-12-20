@@ -39,8 +39,13 @@ plan with coordinate schedules** (PDF), and **DXF (AutoCAD), CSV, KML, GPX and G
 ## 4. In the field
 
 1. **New survey** → fill in the details (they print on the plan) → choose **Corner by corner** → **Start survey**.
-2. Wait for the **GPS ready** state (needs ±10 m or better; without network the first fix can take 1–3 minutes).
+2. Wait for the **GPS ready** state (target ±20 m or better; without network the first fix can take 1–3 minutes).
+   If the GPS stays weaker than that, tap **Continue with ±X m**. Also check iPhone **Settings → Privacy & Security →
+   Location Services → Safari Websites → Precise Location** is ON.
 3. Stand exactly on each corner, hold the phone flat over the mark, tap **Record corner**, and keep still until the ring completes.
+   - **Mark now** records the corner instantly, from the last 5 seconds of readings, when the blue dot is right on your spot.
+   - **Not on corner?** Can't stand on it (wall, tree, water)? Enter how far away the corner is and in which direction
+     (point the phone at it and capture the compass direction, or tap N/NE/E…). The app moves that corner for you.
 4. After the last corner tap **Finish**, then do the **closure check**: go back to corner A and record it again.
 5. The result opens. Tap **View survey report (PDF)** → **Save as PDF / Print** → in the print preview pinch out, then **Share → Save to Files**.
 
@@ -50,8 +55,18 @@ plan with coordinate schedules** (PDF), and **DXF (AutoCAD), CSV, KML, GPX and G
 - Stand **away from trees, walls and vehicles**; hold the phone flat, screen up, at chest height.
 - Always do the **closure check**. It's the proof of accuracy printed on the report.
 - For an important parcel, survey it **twice** (different time of day) and compare the two areas.
-- Realistic accuracy with an iPhone 11: about 2–5 m per corner. The report states the uncertainty honestly.
+- Realistic accuracy with an iPhone 11: about 3–20 m per corner depending on sky view. Taped side lengths fix most of the error. The report states the uncertainty honestly.
   For legal boundaries a licensed surveyor with RTK equipment is still required (the report says so).
+
+### Corrections: measured vs corrected survey
+On the result screen, **Corrections** improves the GPS area with what you know on the ground. The result, the report
+and the exports show the **corrected** survey, and also the **as-measured (GPS only)** area and the difference.
+- **Drag corners on the map**: line a corner up with a boundary stone or fence corner visible on the satellite image.
+- **Corner offsets**: edit any corner's offset (distance + direction from where you stood).
+- **Walked inside / outside**: if you walked e.g. 1.5 m inside a fence, enter 1.5 m and the whole boundary moves out by it.
+- **Measured side lengths**: the most powerful correction. Tape any sides (or use lengths from documents); a least-squares
+  adjustment fits the corners to those lengths together with the GPS. With all sides taped the area is typically
+  within ~0.5% even when the GPS was ±20 m.
 
 ### Practice at home
 Tick **Practice mode** on the New survey screen. A simulated GPS walks around a demo field so you can learn

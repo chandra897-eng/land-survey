@@ -1,10 +1,10 @@
 // Service worker: makes the app open with no internet, and serves downloaded map tiles from the phone.
-const VERSION = 'v1.1.0';
+const VERSION = 'v1.2.0';
 const APP_CACHE = 'ls-app-' + VERSION;
 const TILE_CACHE = 'ls-tiles-v1';
 const APP_FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
-  'js/app.js', 'js/geo.js', 'js/gps.js', 'js/store.js', 'js/offline.js', 'js/terrain.js', 'js/report.js', 'js/export.js',
+  'js/app.js', 'js/geo.js', 'js/gps.js', 'js/store.js', 'js/offline.js', 'js/terrain.js', 'js/report.js', 'js/export.js', 'js/adjust.js',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css',
   'vendor/leaflet/images/layers.png', 'vendor/leaflet/images/layers-2x.png',
   'vendor/leaflet/images/marker-icon.png', 'vendor/leaflet/images/marker-icon-2x.png', 'vendor/leaflet/images/marker-shadow.png',
@@ -13,7 +13,7 @@ const APP_FILES = [
 const TILE_HOSTS = ['server.arcgisonline.com', 's3.amazonaws.com', 'elevation-tiles-prod.s3.amazonaws.com'];
 
 self.addEventListener('install', e => {
-  e.waitUntil(caches.open(APP_CACHE).then(c => c.addAll(APP_FILES)).then(() => self.skipWaiting()));
+  e.waitUntil(caches.open(APP_CACHE).then(c => c.addAll(APP_FILES.map(f => new Request(f, { cache: 'reload' })))).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', e => {
@@ -51,7 +51,7 @@ self.addEventListener('fetch', e => {
       const cache = await caches.open(APP_CACHE);
       const key = req.mode === 'navigate' ? 'index.html' : req;
       const hit = await cache.match(key, { ignoreSearch: true });
-      const net = fetch(req).then(res => { if (res.ok && req.mode !== 'navigate') cache.put(req, res.clone()); if (res.ok && req.mode === 'navigate') cache.put('index.html', res.clone()); return res; }).catch(() => null);
+      const net = fetch(req, { cache: 'no-cache' }).then(res => { if (res.ok && req.mode !== 'navigate') cache.put(req, res.clone()); if (res.ok && req.mode === 'navigate') cache.put('index.html', res.clone()); return res; }).catch(() => null);
       if (hit) { e.waitUntil(net); return hit; }
       return (await net) || new Response('Offline', { status: 503 });
     })());

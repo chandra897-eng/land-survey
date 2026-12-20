@@ -3,13 +3,17 @@ const KEY_SURVEYS = 'ls.surveys.v1', KEY_SETTINGS = 'ls.settings.v1', KEY_AREAS 
 
 const DEFAULT_SETTINGS = {
   distUnit: 'm', primaryArea: 'acre', areaUnits: ['acre', 'sqft', 'sqm', 'ha', 'cent', 'gunta'],
-  maxAcc: 10, cornerSeconds: 30, surveyor: '', company: '', practice: false,
+  maxAcc: 20, cornerSeconds: 30, surveyor: '', company: '', practice: false, declination: 0,
 };
 
 const read = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } };
 const write = (k, v) => localStorage.setItem(k, JSON.stringify(v));
 
-export const settings = () => ({ ...DEFAULT_SETTINGS, ...read(KEY_SETTINGS, {}) });
+export const settings = () => {
+  const stored = read(KEY_SETTINGS, {});
+  if (!stored.accChosen) delete stored.maxAcc;   // older versions defaulted to ±10 m, too strict for many phones
+  return { ...DEFAULT_SETTINGS, ...stored };
+};
 export const saveSettings = s => write(KEY_SETTINGS, s);
 
 export const surveys = () => read(KEY_SURVEYS, []);

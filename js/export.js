@@ -13,7 +13,16 @@ export function toCSV(survey, P, terrain) {
   rows.push(['Line', 'Grid_bearing', 'True_bearing', 'Ground_distance_m', 'Ground_distance_ft']);
   P.lines.forEach(l => rows.push([`${l.from}-${l.to}`, fmtBearing(l.gridBearing), fmtBearing(l.bearing), l.length.toFixed(3), (l.length / FT).toFixed(3)]));
   rows.push([]);
-  rows.push(['Area_m2', P.area.toFixed(2)], ['Area_acres', (P.area / 4046.8564224).toFixed(5)], ['Area_ha', (P.area / 10000).toFixed(5)], ['Perimeter_m', P.perimeter.toFixed(3)]);
+  const Ad = survey.adjustment;
+  if (Ad) {
+    rows.push(['Values above are CORRECTED. Corrections: ' + Ad.notes.join('; ')]);
+    rows.push(['Area_m2_corrected', P.area.toFixed(2)], ['Area_acres_corrected', (P.area / 4046.8564224).toFixed(5)], ['Area_ha_corrected', (P.area / 10000).toFixed(5)], ['Perimeter_m_corrected', P.perimeter.toFixed(3)]);
+    rows.push(['Area_m2_GPS_only', Ad.Praw.area.toFixed(2)], ['Area_acres_GPS_only', (Ad.Praw.area / 4046.8564224).toFixed(5)], ['Perimeter_m_GPS_only', Ad.Praw.perimeter.toFixed(3)]);
+    rows.push([]);
+    rows.push(['Station', 'Latitude_GPS_only', 'Longitude_GPS_only', 'Accuracy_m', 'Correction', 'Moved_m']);
+    Ad.raw.forEach((r, i) => rows.push([r.id, r.lat.toFixed(8), r.lon.toFixed(8), (r.acc || 0).toFixed(2),
+      r.manual ? 'placed on map' : r.offset?.dist > 0 ? `offset ${r.offset.dist.toFixed(2)} m @ ${r.offset.bearing.toFixed(0)} deg` : '', Ad.shifts[i].toFixed(3)]));
+  } else rows.push(['Area_m2', P.area.toFixed(2)], ['Area_acres', (P.area / 4046.8564224).toFixed(5)], ['Area_ha', (P.area / 10000).toFixed(5)], ['Perimeter_m', P.perimeter.toFixed(3)]);
   return { name: safeName(survey) + '.csv', type: 'text/csv', data: rows.map(r => r.map(csvCell).join(',')).join('\r\n') };
 }
 

@@ -26,7 +26,7 @@ function niceStep(range, target = 5) {
 }
 
 // ---------- Plan sheet ----------
-function planSVG(survey, P, terrain, cfg) {
+function planSVG(survey, P, terrain, cfg, Ad) {
   const W = 186, H = 272;
   const frame = { x: 0.5, y: 0.5, w: W - 1, h: H - 1 };
   const header = { y: 0.5, h: 13 };
@@ -83,6 +83,10 @@ function planSVG(survey, P, terrain, cfg) {
 
   // Parcel
   const pp = P.utm.map(u => [X(u.E), Y(u.N)]);
+  if (Ad?.corrected_) {
+    const rp = Ad.raw.map(st => { const u = toUTM(st.lat, st.lon, P.zone); return [X(u.E), Y(u.N)]; });
+    s += `<polygon points="${rp.map(p => p.join(',')).join(' ')}" fill="none" stroke="#6b7785" stroke-width="0.3" stroke-dasharray="1.2 0.8"/>`;
+  }
   s += `<polygon points="${pp.map(p => p.join(',')).join(' ')}" fill="url(#hatch)" stroke="#c00000" stroke-width="0.55" stroke-linejoin="round"/>`;
   const cx = pp.reduce((a, p) => a + p[0], 0) / pp.length, cy = pp.reduce((a, p) => a + p[1], 0) / pp.length;
 
@@ -152,15 +156,18 @@ function planSVG(survey, P, terrain, cfg) {
   const lg = { x: draw.x + draw.w - 46, y: draw.y + draw.h - 21 };
   s += `<g font-size="1.8"><rect x="${lg.x}" y="${lg.y}" width="44" height="19" fill="#fff" stroke="#000" stroke-width="0.2"/>
     <text x="${lg.x + 2}" y="${lg.y + 3.4}" font-weight="700">LEGEND</text>
-    <line x1="${lg.x + 2}" y1="${lg.y + 6.5}" x2="${lg.x + 9}" y2="${lg.y + 6.5}" stroke="#c00000" stroke-width="0.55"/><text x="${lg.x + 11}" y="${lg.y + 7.1}">Surveyed boundary</text>
+    <line x1="${lg.x + 2}" y1="${lg.y + 6.5}" x2="${lg.x + 9}" y2="${lg.y + 6.5}" stroke="#c00000" stroke-width="0.55"/><text x="${lg.x + 11}" y="${lg.y + 7.1}">${Ad?.corrected_ ? "Corrected boundary" : "Surveyed boundary"}</text>
     <circle cx="${lg.x + 5.5}" cy="${lg.y + 10.3}" r="0.9" fill="#fff" stroke="#c00000" stroke-width="0.35"/><text x="${lg.x + 11}" y="${lg.y + 10.9}">GNSS station (averaged)</text>
     <line x1="${lg.x + 2}" y1="${lg.y + 14}" x2="${lg.x + 9}" y2="${lg.y + 14}" stroke="#a0642b" stroke-width="0.3"/><text x="${lg.x + 11}" y="${lg.y + 14.6}">${terrain?.contours ? `Contour (${terrain.contours.interval} m, DEM)` : 'Contours not available'}</text>
     <text x="${lg.x + 2}" y="${lg.y + 17.8}" font-size="1.5" fill="#334">Bearings: grid (WCB) · distances: ground</text></g>`;
+  if (Ad?.corrected_) s += `<g font-size="1.8"><rect x="${lg.x}" y="${lg.y - 6}" width="44" height="6" fill="#fff" stroke="#000" stroke-width="0.2"/>
+    <line x1="${lg.x + 2}" y1="${lg.y - 3}" x2="${lg.x + 9}" y2="${lg.y - 3}" stroke="#6b7785" stroke-width="0.3" stroke-dasharray="1.2 0.8"/><text x="${lg.x + 11}" y="${lg.y - 2.4}">As measured (GPS only)</text></g>`;
 
   // Area / summary strip
-  const units = cfg.areaUnits.filter(u => u !== prim).slice(0, 4);
+  const units = cfg.areaUnits.filter(u => u !== prim).slice(0, Ad?.corrected_ ? 3 : 4);
   const cells = [
-    ['AREA', fmtArea(P.area, prim)],
+    [Ad?.corrected_ ? 'CORRECTED AREA' : 'AREA', fmtArea(P.area, prim)],
+    ...(Ad?.corrected_ ? [['GPS-ONLY AREA', fmtArea(Ad.Praw.area, prim)]] : []),
     ...units.map(u => [AREA_UNITS[u].label.toUpperCase(), fmtArea(P.area, u)]),
     ['PERIMETER', fmtDist(P.perimeter, cfg.distUnit)],
     ['AREA UNCERTAINTY (95%)', `± ${fmtArea(P.sigmaArea * 1.96, prim)} (${(P.sigmaArea * 1.96 / P.area * 100).toFixed(1)}%)`],
@@ -214,8 +221,10 @@ function watermarkSVG(W, H) {
 }
 
 // ---------- Schedules ----------
-export function buildReport(survey, P, terrain, cfg) {
-  const { svg, denom } = planSVG(survey, P, terrain, cfg);
+const medianAcc = st => { const a = st.map(x => x.acc).sort((p, q) => p - q); return a.length ? a[Math.floor(a.length / 2)] : 0; };
+
+export function buildReport(survey, P, terrain, cfg, Ad) {
+  const { svg, denom } = planSVG(survey, P, terrain, cfg, Ad);
   const st = survey.stations;
   const r95 = s => (s.acc || 0) * ACC_TO_SIGMA * SIGMA_TO_R95;
   const du = cfg.distUnit;
@@ -270,9 +279,29 @@ export function buildReport(survey, P, terrain, cfg) {
     <tr><td>Survey started</td><td>${fmtDateTime(survey.created)}</td></tr>
   </tbody></table></div></div>`;
 
+  let sec = 5;
+  if (Ad?.corrected_) {
+    const R0 = Ad.Praw, d = P.area - R0.area;
+    h += `<h3>${sec++}. Corrections and comparison</h3>
+    <table class="tbl"><thead><tr><th></th><th>As measured (GPS only)</th><th>Corrected</th><th>Difference</th></tr></thead><tbody>
+      <tr><td>Area (m²)</td><td class="r">${fmtNum(R0.area, 1)}</td><td class="r b">${fmtNum(P.area, 1)}</td><td class="r">${d >= 0 ? '+' : '−'}${fmtNum(Math.abs(d), 1)} (${(d / R0.area * 100).toFixed(2)}%)</td></tr>
+      <tr><td>Area (${AREA_UNITS[cfg.primaryArea].short})</td><td class="r">${fmtNum(areaIn(R0.area, cfg.primaryArea), 4)}</td><td class="r b">${fmtNum(areaIn(P.area, cfg.primaryArea), 4)}</td><td class="r">${fmtNum(areaIn(d, cfg.primaryArea), 4)}</td></tr>
+      <tr><td>Perimeter (m)</td><td class="r">${fmtNum(R0.perimeter, 2)}</td><td class="r b">${fmtNum(P.perimeter, 2)}</td><td class="r">${fmtNum(P.perimeter - R0.perimeter, 2)}</td></tr>
+      <tr><td>Area uncertainty (95%)</td><td class="r">± ${fmtNum(R0.sigmaArea * 1.96, 1)} m²</td><td class="r b">± ${fmtNum(P.sigmaArea * 1.96, 1)} m²</td><td></td></tr>
+    </tbody></table>
+    <ul class="note" style="margin:6px 0 4px;padding-left:16px">${Ad.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>
+    <table class="tbl"><thead><tr><th>Stn</th><th>Correction applied</th><th>Measured position (lat, long)</th><th>Moved (m)</th></tr></thead><tbody>
+      ${Ad.raw.map((r, i) => `<tr><td class="c b">${esc(r.id)}</td><td>${r.manual ? 'Positioned on satellite image' : r.offset?.dist > 0 ? `Offset ${fmtNum(r.offset.dist, 2)} m at ${fmtBearing(r.offset.bearing)} (${r.offset.method === 'compass' ? 'compass' : 'entered'})` : r.instant ? 'Instant mark' : 'GNSS average'}${Ad.tapes.length || survey.boundaryOffset ? ' + adjustment' : ''}</td>
+        <td>${r.lat.toFixed(7)}, ${r.lon.toFixed(7)}</td><td class="r">${fmtNum(Ad.shifts[i], 2)}</td></tr>`).join('')}
+    </tbody></table>
+    ${Ad.tapes.length ? `<table class="tbl" style="margin-top:6px"><thead><tr><th>Side</th><th>Measured (tape)</th><th>GPS only</th><th>Adjusted</th><th>Residual</th></tr></thead><tbody>
+      ${Ad.tapes.map(t => `<tr><td class="c b">${esc(t.line)}</td><td class="r">${fmtNum(t.measured, 2)}</td><td class="r">${fmtNum(t.gps, 2)}</td><td class="r b">${fmtNum(t.adjusted, 2)}</td><td class="r">${fmtNum(t.adjusted - t.measured, 3)}</td></tr>`).join('')}
+    </tbody></table>
+    <p class="note">Adjustment: weighted least squares (Gauss–Newton) of station coordinates, GNSS positions weighted by their uncertainty, measured lengths by ±(3 cm + 1:2000). Area uncertainty from the adjusted covariance matrix.</p>` : ''}`;
+  }
   if (terrain?.stats) {
     const t = terrain.stats;
-    h += `<h3>5. Terrain summary</h3><table class="tbl kv"><tbody>
+    h += `<h3>${sec++}. Terrain summary</h3><table class="tbl kv"><tbody>
       <tr><td>Elevation within parcel</td><td>min ${fmtNum(t.min, 1)} m · mean ${fmtNum(t.mean, 1)} m · max ${fmtNum(t.max, 1)} m (relief ${fmtNum(t.max - t.min, 1)} m)</td></tr>
       <tr><td>Slope</td><td>average ${fmtNum(t.slopeMean, 1)}% · steepest ${fmtNum(t.slopeMax, 1)}%</td></tr>
       <tr><td>Contour interval</td><td>${t.interval} m (index contour every ${t.interval * 5} m)</td></tr>
@@ -280,14 +309,15 @@ export function buildReport(survey, P, terrain, cfg) {
     </tbody></table>`;
   }
 
-  const n0 = terrain?.stats ? 6 : 5;
+  const n0 = sec;
   h += `<h3>${n0}. Notes</h3><ol class="notes">
     <li>Coordinates are WGS 84 geographic, observed with the GNSS receiver of ${esc(deviceText(survey))} on ${fmtDate(survey.created)}. Grid coordinates are UTM Zone ${P.zone}${P.hemi} (scale factor at parcel ${P.scaleFactor.toFixed(6)}).</li>
     <li>Plan bearings are grid bearings (whole-circle, clockwise from grid north). True north is ${fmtAngle(Math.abs(P.convergence))} ${-P.convergence >= 0 ? 'east' : 'west'} of grid north at the parcel centre.</li>
     <li>Distances are ground (ellipsoidal) distances computed by Vincenty's inverse formula on the WGS 84 ellipsoid. Area is computed by the coordinate method on a transverse Mercator projection centred on the parcel (scale 1.0), equal to the ellipsoidal area.</li>
-    <li>Position accuracy is that of consumer-grade GNSS (typically 2–5 m). Each station is a weighted mean of repeated readings with outliers rejected; the stated uncertainties are derived from device-reported accuracy and propagated to the area.</li>
+    <li>Position accuracy is that of consumer-grade GNSS (median device-reported accuracy ±${fmtNum(medianAcc(Ad ? Ad.raw : survey.stations), 1)} m during this survey). Each station is a weighted mean of repeated readings with outliers rejected; the stated uncertainties are derived from device-reported accuracy and propagated to the area.</li>
     ${terrain ? '<li>Contours and elevations are derived from a public digital elevation model, not field-observed levels, and are indicative only.</li>' : ''}
     <li>This plan is a measurement record. It is not a cadastral or legal boundary survey and does not establish title. Where legal boundaries or precise dimensions are required, a licensed surveyor using survey-grade (RTK/total station) equipment should verify.</li>
+    ${Ad?.corrected_ ? '<li>The plan and schedules show the corrected survey. The uncorrected GNSS boundary is drawn dashed for comparison; both areas are stated in the corrections section.</li>' : ''}
     ${survey.project.notes ? `<li>Field notes: ${esc(survey.project.notes)}</li>` : ''}
   </ol>`;
 
