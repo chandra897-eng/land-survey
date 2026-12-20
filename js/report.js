@@ -4,11 +4,30 @@ import { AREA_UNITS, FT, fmtBearing, fmtAngle, fmtLatLonDMS, fmtNum, toUTM, quic
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const SCALES = [100, 200, 250, 500, 1000, 1250, 2000, 2500, 5000, 10000, 20000, 25000, 50000, 100000];
 
+// All report dates and times are Indian Standard Time (UTC+05:30), whatever the phone's time zone.
+const IST = 'Asia/Kolkata';
+export function fmtTime(t) {
+  return new Date(t).toLocaleTimeString('en-GB', { timeZone: IST, hour: '2-digit', minute: '2-digit', hour12: false });
+}
+// Field time span of the survey: first to last GNSS reading (falls back to when the survey was created).
+export function surveySpan(survey) {
+  const ts = [];
+  (survey.stations || []).forEach(st => (st.samples || []).forEach(x => x[3] && ts.push(x[3])));
+  (survey.closure?.samples || []).forEach(x => x[3] && ts.push(x[3]));
+  (survey.track || []).forEach(x => x[3] && ts.push(x[3]));
+  if (!ts.length) return { start: survey.created, end: survey.created };
+  return { start: Math.min(...ts), end: Math.max(...ts) };
+}
+export function fmtSpanIST(survey) {
+  const { start, end } = surveySpan(survey);
+  const a = fmtTime(start), b = fmtTime(end);
+  return fmtDate(start) !== fmtDate(end) ? `${fmtDateTime(start)} – ${fmtDateTime(end)}` : `${a === b ? a : `${a} – ${b}`} IST`;
+}
 export function fmtDate(t) {
-  return new Date(t).toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+  return new Date(t).toLocaleDateString('en-GB', { timeZone: IST, day: '2-digit', month: 'short', year: 'numeric' });
 }
 export function fmtDateTime(t) {
-  return new Date(t).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  return new Date(t).toLocaleString('en-GB', { timeZone: IST, day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) + ' IST';
 }
 export function drawingNo(s) { return `LS-${s.id}`; }
 
@@ -184,11 +203,10 @@ function planSVG(survey, P, terrain, cfg, Ad) {
   // Title block
   const p = survey.project;
   const rows = [
-    [['SURVEYOR / FIRM', cfg.company || p.surveyor || cfg.surveyor || '—', 2], ['DRAWING NO.', drawingNo(survey), 1]],
-    [['PROJECT', p.name || '—', 2], ['SURVEY / PLOT NO.', p.surveyNo || '—', 1]],
-    [['CLIENT / OWNER', p.client || '—', 1], ['LOCATION', p.location || '—', 1], ['DATE OF SURVEY', fmtDate(survey.created), 1]],
+    [['PROJECT', p.name || '—', 2], ['DRAWING NO.', drawingNo(survey), 1]],
+    [['CLIENT / OWNER', p.client || '—', 1], ['LOCATION', p.location || '—', 1], ['SURVEY / PLOT NO.', p.surveyNo || '—', 1]],
     [['DATUM', 'WGS 84 (GNSS)', 1], ['PROJECTION', `UTM Zone ${P.zone}${P.hemi}`, 1], ['INSTRUMENT', instrument(survey), 1]],
-    [['SURVEYED BY', p.surveyor || cfg.surveyor || '—', 1], ['CHECKED BY', '', 1], ['SIGNATURE', '', 1]],
+    [['DATE OF SURVEY', fmtDate(surveySpan(survey).start), 1], ['TIME OF SURVEY (IST, UTC+05:30)', fmtSpanIST(survey), 2]],
   ];
   const rh = tb.h / rows.length;
   s += `<rect x="0.5" y="${tb.y}" width="${W - 1}" height="${tb.h}" fill="none" stroke="#000" stroke-width="0.35"/>`;
@@ -276,7 +294,7 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
     <tr><td>Closure check</td><td>${closure ? `${fmtNum(closure.dist, 2)} m at ${esc(st[0].id)} · 1 : ${Math.round(P.perimeter / Math.max(closure.dist, 0.01)).toLocaleString()}` : survey.method === 'walk' && survey.walkGap != null ? `start–end gap ${fmtNum(survey.walkGap, 2)} m` : 'not observed'}</td></tr>
     <tr><td>Geometry check</td><td>${P.selfIntersecting ? '⚠ boundary lines cross' : 'Simple polygon (no crossing lines)'}</td></tr>
     ${weak.length ? `<tr><td>Weak stations</td><td>⚠ ${weak.join(', ')} (fewer readings than planned)</td></tr>` : ''}
-    <tr><td>Survey started</td><td>${fmtDateTime(survey.created)}</td></tr>
+    <tr><td>Date and time of survey</td><td>${fmtDate(surveySpan(survey).start)}, ${fmtSpanIST(survey)}</td></tr>
   </tbody></table></div></div>`;
 
   let sec = 5;
@@ -311,7 +329,7 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
 
   const n0 = sec;
   h += `<h3>${n0}. Notes</h3><ol class="notes">
-    <li>Coordinates are WGS 84 geographic, observed with the GNSS receiver of ${esc(deviceText(survey))} on ${fmtDate(survey.created)}. Grid coordinates are UTM Zone ${P.zone}${P.hemi} (scale factor at parcel ${P.scaleFactor.toFixed(6)}).</li>
+    <li>Coordinates are WGS 84 geographic, observed with the GNSS receiver of ${esc(deviceText(survey))} on ${fmtDate(surveySpan(survey).start)}. Grid coordinates are UTM Zone ${P.zone}${P.hemi} (scale factor at parcel ${P.scaleFactor.toFixed(6)}).</li>
     <li>Plan bearings are grid bearings (whole-circle, clockwise from grid north). True north is ${fmtAngle(Math.abs(P.convergence))} ${-P.convergence >= 0 ? 'east' : 'west'} of grid north at the parcel centre.</li>
     <li>Distances are ground (ellipsoidal) distances computed by Vincenty's inverse formula on the WGS 84 ellipsoid. Area is computed by the coordinate method on a transverse Mercator projection centred on the parcel (scale 1.0), equal to the ellipsoidal area.</li>
     <li>Position accuracy is that of consumer-grade GNSS (median device-reported accuracy ±${fmtNum(medianAcc(Ad ? Ad.raw : survey.stations), 1)} m during this survey). Each station is a weighted mean of repeated readings with outliers rejected; the stated uncertainties are derived from device-reported accuracy and propagated to the area.</li>
@@ -321,7 +339,7 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
     ${survey.project.notes ? `<li>Field notes: ${esc(survey.project.notes)}</li>` : ''}
   </ol>`;
 
-  h += `<div class="cert"><div><span>Surveyed by</span><b>${esc(survey.project.surveyor || cfg.surveyor || '')}</b></div><div><span>Signature</span></div><div><span>Date</span><b>${fmtDate(survey.created)}</b></div></div>`;
+  h += `<div class="cert"><div><span>Date of survey</span><b>${fmtDate(surveySpan(survey).start)}</b></div><div><span>Time of survey (IST, UTC+05:30)</span><b>${fmtSpanIST(survey)}</b></div></div>`;
   h += `<div class="foot">Generated by Land Survey (offline web app) · ${fmtDateTime(Date.now())} · Plan scale 1:${denom.toLocaleString()} when printed on A4 at 100%</div>`;
   h += `</div>`;
   return h;

@@ -8,7 +8,7 @@ import * as R from './report.js';
 import * as X from './export.js';
 import * as A from './adjust.js';
 
-const APP_VERSION = '1.2.1';
+const APP_VERSION = '1.2.2';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let cfg = S.settings();
