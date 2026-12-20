@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Land Survey</title>
+<meta name="description" content="Offline GPS land survey: measure area and boundaries, topography, professional survey plan.">
+<meta name="theme-color" content="#14324f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Land Survey">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<link rel="stylesheet" href="vendor/leaflet/leaflet.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="appbar">
+  <button class="icon-btn" id="btnBack" aria-label="Back" hidden>
+    <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
+  </button>
+  <h1 id="title">Land Survey</h1>
+  <div class="gps-pill" id="gpsPill" hidden><span class="dot"></span><span id="gpsText">GPS</span></div>
+</header>
+
+<main>
+  <!-- HOME -->
+  <section class="view" id="v-home">
+    <div class="pad">
+      <div class="hero">
+        <div>
+          <div class="hero-k">GNSS boundary survey</div>
+          <div class="hero-t">Measure land area, boundaries &amp; terrain — works offline</div>
+        </div>
+        <button class="btn primary big" id="btnNew">+ New survey</button>
+      </div>
+      <div id="resumeCard"></div>
+      <div class="card readiness" id="readiness"></div>
+      <h2 class="sec">Saved surveys</h2>
+      <div id="surveyList"></div>
+      <div class="row gap mt">
+        <button class="btn" id="btnOffline">Offline maps</button>
+        <button class="btn" id="btnSettings">Settings</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- OFFLINE MAPS -->
+  <section class="view full" id="v-offline">
+    <div class="map" id="mapOffline"></div>
+    <div class="frame-box" id="frameBox"><span>Area to download</span></div>
+    <div class="sheet">
+      <div class="search-row">
+        <input id="offSearch" type="search" placeholder="Go to coordinates (lat, lon)" inputmode="decimal">
+        <button class="btn sm" id="btnLocate">My location</button>
+      </div>
+      <p class="hint" id="offEstimate">Move and zoom the map so the box covers your land.</p>
+      <div class="row gap">
+        <input id="offName" type="text" placeholder="Area name (e.g. North farm)">
+        <button class="btn primary" id="btnDownload">Download</button>
+      </div>
+      <div class="progress" id="offProgress" hidden><div></div></div>
+      <div id="areaList"></div>
+    </div>
+  </section>
+
+  <!-- NEW SURVEY -->
+  <section class="view" id="v-new">
+    <div class="pad">
+      <h2 class="sec">Survey details</h2>
+      <p class="hint">These appear on the survey plan. You can leave fields blank.</p>
+      <label>Project / parcel name<input id="fName" placeholder="e.g. Survey of agricultural land"></label>
+      <div class="grid2">
+        <label>Owner / client<input id="fClient"></label>
+        <label>Survey / plot no.<input id="fSurveyNo"></label>
+      </div>
+      <label>Location (village, district)<input id="fLocation"></label>
+      <label>Surveyed by<input id="fSurveyor"></label>
+      <label>Notes<textarea id="fNotes" rows="2" placeholder="Boundary marks, neighbours, conditions…"></textarea></label>
+
+      <h2 class="sec">Method</h2>
+      <div class="choice" id="methodChoice">
+        <button class="opt sel" data-v="corner">
+          <b>Corner by corner</b> <span class="badge">Most accurate</span>
+          <small>Stand on each corner for <span class="secs">30</span> s while the app averages GPS readings. Best for fields with straight sides.</small>
+        </button>
+        <button class="opt" data-v="walk">
+          <b>Walk the boundary</b>
+          <small>Walk the whole edge continuously. Use for curved boundaries (streams, roads). Less accurate.</small>
+        </button>
+      </div>
+      <label class="check"><input type="checkbox" id="fPractice"> Practice mode (simulated GPS — try the app at home)</label>
+      <button class="btn primary big wide mt" id="btnStart">Start survey</button>
+    </div>
+  </section>
+
+  <!-- SURVEY -->
+  <section class="view full" id="v-survey">
+    <div class="map" id="mapSurvey"></div>
+    <button class="fab" id="btnFollow" title="Centre on me">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5" fill="currentColor"/><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4" stroke="currentColor" stroke-width="2"/></svg>
+    </button>
+    <div class="live-stats" id="liveStats"></div>
+    <div class="sheet guide">
+      <div class="step-k" id="stepK">Step 1</div>
+      <div class="step-t" id="stepT">Getting GPS…</div>
+      <div class="step-d" id="stepD"></div>
+      <div class="rec" id="recBox" hidden>
+        <div class="ring" id="ring"><span id="ringTxt">0</span></div>
+        <div class="rec-info" id="recInfo"></div>
+      </div>
+      <div class="actions" id="actions"></div>
+    </div>
+  </section>
+
+  <!-- RESULT -->
+  <section class="view" id="v-result">
+    <div class="map result-map" id="mapResult"></div>
+    <div class="pad">
+      <div id="resultBody"></div>
+    </div>
+  </section>
+
+  <!-- REPORT -->
+  <section class="view" id="v-report">
+    <div class="report-bar no-print">
+      <button class="btn primary" id="btnPrint">Save as PDF / Print</button>
+      <span class="hint">On iPhone: Print → pinch the preview → Share → Save to Files.</span>
+    </div>
+    <div class="report" id="report"></div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section class="view" id="v-settings">
+    <div class="pad" id="settingsBody"></div>
+  </section>
+</main>
+
+<div class="toast" id="toast"></div>
+<div class="modal" id="modal" hidden><div class="modal-card" id="modalCard"></div></div>
+
+<script src="vendor/leaflet/leaflet.js"></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,83 @@
+# Land Survey — offline GPS boundary survey for iPhone
+
+A web app that runs in Safari, installs to the Home Screen and **works with no mobile network**.
+Walk your land's corners, and it gives you the area (acres, ft², m², hectares, cents, guntas), every side's
+length and bearing, a closure accuracy check, contours and a 3D terrain view, plus a professional **A4 survey
+plan with coordinate schedules** (PDF), and **DXF (AutoCAD), CSV, KML, GPX and GeoJSON** exports.
+
+---
+
+## 1. Put it on GitHub Pages (one time, about 5 minutes)
+
+1. Sign in at **github.com** (create a free account if you don't have one).
+2. Top right **+ → New repository**. Name it `land-survey`, choose **Public**, click **Create repository**.
+3. On the new repo page click **uploading an existing file**.
+4. Drag in **everything inside** the `land-survey` folder (`index.html`, `sw.js`, `manifest.webmanifest`,
+   and the `css`, `js`, `icons`, `vendor` folders), not the folder itself. Click **Commit changes**.
+5. Go to **Settings → Pages**. Under *Build and deployment* choose **Deploy from a branch**, branch **main**, folder **/ (root)**, then **Save**.
+6. Wait 1–2 minutes. Your app is at **`https://YOUR-USERNAME.github.io/land-survey/`**
+
+> Your surveys are **never uploaded** anywhere. GitHub only holds the app's code; all survey data stays on your phone.
+
+## 2. Install on the iPhone (while you have internet)
+
+1. Open the address above in **Safari** (it must be Safari).
+2. Tap **Share → Add to Home Screen → Add**.
+3. Open **Land Survey from the Home Screen icon** (always use the icon from now on).
+4. Allow location when asked. If you denied it: *Settings → Privacy & Security → Location Services → Safari Websites → While Using*, and turn **Precise Location** on.
+5. Home screen of the app shows a **Ready for offline fieldwork** checklist. All items should be green.
+
+## 3. Before going to a site with no network
+
+1. In the app tap **Offline maps**.
+2. Move and zoom the map so the dashed box covers your land plus a little around it. Name it, tap **Download**.
+3. **Test it:** turn on **Airplane Mode** (keep Location Services on), open the app from the icon, and check your area's map appears.
+
+## 4. In the field
+
+1. **New survey** → fill in the details (they print on the plan) → choose **Corner by corner** → **Start survey**.
+2. Wait for the **GPS ready** state (needs ±10 m or better; without network the first fix can take 1–3 minutes).
+3. Stand exactly on each corner, hold the phone flat over the mark, tap **Record corner**, and keep still until the ring completes.
+4. After the last corner tap **Finish**, then do the **closure check**: go back to corner A and record it again.
+5. The result opens. Tap **View survey report (PDF)** → **Save as PDF / Print** → in the print preview pinch out, then **Share → Save to Files**.
+
+### For the best accuracy
+- Set **Settings → Display & Brightness → Auto-Lock → Never** during a survey (iPhone pauses GPS when the screen locks).
+- In the app's **Settings**, use **60 seconds per corner** when accuracy matters most.
+- Stand **away from trees, walls and vehicles**; hold the phone flat, screen up, at chest height.
+- Always do the **closure check**. It's the proof of accuracy printed on the report.
+- For an important parcel, survey it **twice** (different time of day) and compare the two areas.
+- Realistic accuracy with an iPhone 11: about 2–5 m per corner. The report states the uncertainty honestly.
+  For legal boundaries a licensed surveyor with RTK equipment is still required (the report says so).
+
+### Practice at home
+Tick **Practice mode** on the New survey screen. A simulated GPS walks around a demo field so you can learn
+the steps and see a sample report. Practice reports are watermarked *PRACTICE · SIMULATED GPS*.
+
+## 5. Back up your surveys
+Surveys live only on the phone. In **Settings → Export backup** save the backup file to Files / iCloud Drive regularly.
+**Import backup** restores it (also onto a new phone).
+
+## 6. Updating the app later
+Change the files on GitHub, and also change `VERSION` at the top of `sw.js` (e.g. `v1.0.1`).
+The phone picks up the new version the next time the app is opened with internet.
+
+---
+
+### What the survey report contains
+- **Sheet 1, boundary plan** drawn to a standard scale (1:500, 1:1000, 1:2000…) on the UTM grid: grid ticks with
+  eastings/northings, north arrow with grid/true north convergence, scale bar, legend, every line annotated with
+  grid bearing (WCB) and ground distance, station labels, area, DEM contours, and an engineering title block
+  (project, client, location, survey no., date, datum, projection, instrument, surveyed/checked by, signature).
+- **Schedules**: station coordinates (lat/long in DMS and decimal, UTM E/N, elevation, interior angles with angle-sum
+  check, 95% uncertainty, number of observations), boundary line schedule (grid & true bearings, ground distance in
+  m and ft, grid distance), area statement in all units with 95% uncertainty, survey quality (method, accuracy, scatter,
+  closure ratio, geometry check), terrain summary, and method notes.
+
+### Technical notes (for engineers)
+- Datum WGS 84; projection UTM (Krüger 6th-order series); distances and azimuths by Vincenty's inverse formula.
+- Area by the coordinate (shoelace) method on a transverse Mercator projection centred on the parcel (k = 1), so it equals the ellipsoidal area.
+- Each station is a weighted mean (w = 1/σ²) of all readings, with outliers rejected at 2.5× the median residual.
+- Area uncertainty by first-order error propagation from per-station σ (device accuracy ÷ 1.515 per axis); walked tracks use a 25 m error-correlation length.
+- Elevations and contours from Terrain Tiles (AWS Open Data: SRTM, NED, etc.), indicative only.
+- Imagery © Esri, Maxar, Earthstar Geographics. Map library: Leaflet (BSD-2).
