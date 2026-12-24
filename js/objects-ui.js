@@ -344,6 +344,11 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
         map.on('zoomend', () => redraw()); map.on('resize', () => ghost());
         map.on('move', () => { hereLabel(); const e = $('pLen'), q = draft?.pts?.at(-1); if (e && q) { const c = focusLL(); e.textContent = `From the last corner: ${fmtLen(G.inverse(q.lat, q.lon, c.lat, c.lon).s)}`; live?.setLatLngs([[q.lat, q.lon], [c.lat, c.lon]]); } });
         map.on('click', e => { if (mode === 'place') centreOn({ lat: e.latlng.lat, lon: e.latlng.lng }); else if (mode === 'edit') menu(); });
+        // More below: shows that the panel goes on, and scrolls it with a tap.
+        const el = sheet(), more = $('objMore'), see = () => { more.hidden = mode !== 'menu' || el.scrollHeight - el.clientHeight - el.scrollTop < 24; };
+        el.addEventListener('scroll', see, { passive: true }); new MutationObserver(see).observe(el, { childList: true }); map.on('resize', see);
+        more.onclick = () => el.scrollBy({ top: el.clientHeight * .7, behavior: 'smooth' });
+        for (const k of ['touchstart', 'touchmove']) el.addEventListener(k, e => e.stopPropagation(), { passive: true });   // the map must never see swipes made on the panel
         $('objLocate').onclick = () => { startGps(); const f = recent.at(-1); if (f) centreOn(f, Math.max(19, map.getZoom())); else toast('Finding your position…'); };
       }
       map.setView(ringOf()[0], 18, { animate: false }); map.invalidateSize({ animate: false }); menu(); fit(); redraw();
