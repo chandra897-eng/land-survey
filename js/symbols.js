@@ -1,6 +1,6 @@
 // Top-view symbols for objects on the land. Drawn as plain SVG, in metres, centred on (0,0), front of buildings at +y.
 // geom: rect = w × l footprint, round = diameter, line / poly = list of points.
-export const CATS = { build: 'Buildings', tree: 'Trees and plants', land: 'Land and lines' };
+export const CATS = { build: 'Buildings', resort: 'Resort', tree: 'Plants', land: 'Land' };
 export const TYPES = {
   house:   { cat: 'build', geom: 'rect', name: 'Tiled house', w: 9.144, l: 7.62 },
   temple:  { cat: 'build', geom: 'rect', name: 'Temple', w: 6.096, l: 9.144 },
@@ -8,9 +8,21 @@ export const TYPES = {
   toilet:  { cat: 'build', geom: 'rect', name: 'Washroom', w: 1.524, l: 1.8288 },
   shed:    { cat: 'build', geom: 'rect', name: 'Sheet-roof shed', w: 6.096, l: 3.6576 },
   tank:    { cat: 'build', geom: 'rect', name: 'Water tank', w: 3.048, l: 3.048 },
+  shop:    { cat: 'build', geom: 'rect', name: 'Shop', w: 3.6576, l: 3.6576 },
+  other:   { cat: 'build', geom: 'rect', name: 'Other building', w: 6.096, l: 6.096 },
   well:    { cat: 'build', geom: 'round', name: 'Open well', d: 3.6576, size: 'Diameter' },
   bore:    { cat: 'build', geom: 'round', name: 'Borewell', d: 0.6, size: 'Diameter' },
   pole:    { cat: 'build', geom: 'round', name: 'Electric pole', d: 0.6, size: 'Diameter' },
+  pool:    { cat: 'resort', geom: 'rect', name: 'Swimming pool', w: 12.192, l: 6.096 },
+  resto:   { cat: 'resort', geom: 'rect', name: 'Restaurant', w: 12.192, l: 9.144 },
+  cottage: { cat: 'resort', geom: 'rect', name: 'Thatched cottage', w: 6.096, l: 6.096 },
+  hotel:   { cat: 'resort', geom: 'rect', name: 'Hotel or office block', w: 18.288, l: 10.668 },
+  hall:    { cat: 'resort', geom: 'rect', name: 'Function hall', w: 12.192, l: 18.288 },
+  gazebo:  { cat: 'resort', geom: 'round', name: 'Gazebo', d: 4.572, size: 'Diameter' },
+  parking: { cat: 'resort', geom: 'rect', name: 'Parking', w: 15.24, l: 5.4864 },
+  court:   { cat: 'resort', geom: 'rect', name: 'Sports court', w: 6.096, l: 13.4112 },
+  play:    { cat: 'resort', geom: 'rect', name: 'Children’s play area', w: 9.144, l: 7.62 },
+  lawn:    { cat: 'resort', geom: 'poly', name: 'Lawn', color: '#5f9d3f', fill: '#a9d67c' },
   jack:    { cat: 'tree', geom: 'round', name: 'Jackfruit tree', d: 9 },
   mango:   { cat: 'tree', geom: 'round', name: 'Mango tree', d: 9 },
   coconut: { cat: 'tree', geom: 'round', name: 'Coconut palm', d: 7 },
@@ -31,9 +43,11 @@ export const TYPES = {
   stream:  { cat: 'land', geom: 'line', name: 'Stream or drain', color: '#2b7fc2' },
   pond:    { cat: 'land', geom: 'poly', name: 'Pond', color: '#2b7fc2', fill: '#a9d4f0' },
   garden:  { cat: 'land', geom: 'poly', name: 'Garden or other area', color: '#4d8f3a', fill: '#cfe6bd' },
+  mark:    { cat: '', geom: 'poly', name: 'Marked outline', color: '#1f2a36', fill: '#ffe88a' },     // measured, not yet given a use
 };
 export const typeOf = f => TYPES[f.type] || TYPES.tree;
-export const isBuilding = f => typeOf(f).cat === 'build' && typeOf(f).geom === 'rect';
+const NOT_ROOFED = ['pool', 'parking', 'court', 'play', 'tank', 'crop'];
+export const isBuilding = f => typeOf(f).geom === 'rect' && !NOT_ROOFED.includes(f.type);
 
 const n2 = v => +v.toFixed(3);
 const P = a => a.map(p => n2(p[0]) + ' ' + n2(p[1])).join('L');
@@ -149,6 +163,7 @@ const ROUND = {
   shrub: () => `<path d="${blob(40, 7, .2)}" fill="#7fae45" stroke="#4b6f22" stroke-width="2.4"/><path d="${blob(20, 6, .2, .5)}" fill="#a3cb67"/>`,
   flower: () => `<path d="${blob(42, 8, .16)}" fill="#6ca548" stroke="#3f6b27" stroke-width="2.2"/>` + ring(5, 23, (x, y) => ring(5, 6, (a, b) => `<circle cx="${n2(x + a)}" cy="${n2(y + b)}" r="5" fill="#e85d8a"/>`) + `<circle cx="${n2(x)}" cy="${n2(y)}" r="4" fill="#ffd34d"/>`),
   well: () => `<circle r="47" fill="#a9a296" stroke="#4d483f" stroke-width="2"/>` + ring(16, 0, (x, y, g) => `<path d="M34 0H47" transform="rotate(${n2(g)})" stroke="#5d574c" stroke-width="2"/>`) + '<circle r="33" fill="#2f7fb8" stroke="#3b362d" stroke-width="2.4"/><path d="M-20 -6q10 -7 20 0t20 0M-16 10q8 -6 16 0t16 0" fill="none" stroke="#bfe3f7" stroke-width="3"/>',
+  gazebo: () => { const v = Array.from({ length: 8 }, (_, i) => [Math.cos((i + .5) * .7854) * 47, Math.sin((i + .5) * .7854) * 47]); return v.map((p, i) => poly([[0, 0], p, v[(i + 1) % 8]], i % 2 ? '#3f8f86' : '#57ada2', 'stroke="#1d4f49" stroke-width="1.6" stroke-linejoin="round"')).join('') + '<circle r="8" fill="#f4d58a" stroke="#1d4f49" stroke-width="2"/>'; },
   bore: () => '<circle r="46" fill="#fff" stroke="#1d5f92" stroke-width="7"/><circle r="22" fill="#2b7fc2"/><path d="M-46 0H46M0 -46V46" stroke="#1d5f92" stroke-width="5"/>',
   pole: () => '<circle r="46" fill="#fff" stroke="#14202e" stroke-width="6"/><path d="M8 -32L-18 6H0L-8 32L18 -6H0Z" fill="#e0a100" stroke="#14202e" stroke-width="3" stroke-linejoin="round"/>',
 };
@@ -162,11 +177,84 @@ function toilet(w, l) {
     `<rect x="${n2(tx - m * .19)}" y="${n2(ty + m * .02)}" width="${n2(m * .38)}" height="${n2(m * .15)}" rx="${n2(m * .03)}" fill="#fff" ${st}/><ellipse cx="${n2(tx)}" cy="${n2(ty + m * .39)}" rx="${n2(m * .16)}" ry="${n2(m * .22)}" fill="#fff" ${st}/><ellipse cx="${n2(tx)}" cy="${n2(ty + m * .4)}" rx="${n2(m * .09)}" ry="${n2(m * .13)}" fill="#8cc7e2"/>` +
     `<circle cx="${n2(bx)}" cy="${n2(by)}" r="${n2(m * .15)}" fill="#fff" ${st}/><circle cx="${n2(bx)}" cy="${n2(by)}" r="${n2(m * .085)}" fill="#8cc7e2"/>` + door(l / 2, m);
 }
-const RECT = { house, temple, toilet, room, shed, tank, crop };
+const box = (w, l, fill, st, k, x = 0, y = 0, r = 0) => `<rect x="${n2(x - w / 2)}" y="${n2(y - l / 2)}" width="${n2(w)}" height="${n2(l)}" rx="${n2(r)}" fill="${fill}" stroke="${st}" stroke-width="${n2(k)}"/>`;
+function pool(w, l) {
+  const m = Math.min(w, l), k = m * .02, p = m * .1, W = w - 2 * p, H = l - 2 * p, along = w >= l; let d = '', c = '';
+  for (let i = -.42; i < .45; i += .28) for (let j = -.36; j < .4; j += .24) { const a = m * .055; d += `M${n2(i * W - 2 * a)} ${n2((j + (i * 10 % 2) * .03) * H)}q${n2(a)} ${n2(-a)} ${n2(2 * a)} 0t${n2(2 * a)} 0`; }
+  const u = m * .1; for (let x = -w / 2 + u; x < w / 2 - u * .5; x += u) c += `M${n2(x)} ${n2(-l / 2)}v${n2(p)}M${n2(x)} ${n2(l / 2 - p)}v${n2(p)}`; for (let y = -l / 2 + u; y < l / 2 - u * .5; y += u) c += `M${n2(-w / 2)} ${n2(y)}h${n2(p)}M${n2(w / 2 - p)} ${n2(y)}h${n2(p)}`;
+  const steps = [1, .72, .44].map((s, i) => along ? box(W * .16 * s, H * .5 * s, ['#8fdcf0', '#b4e9f6', '#dbf6fc'][i], '#1d8fb5', k * .6, -W / 2 + W * .08 * s, 0) : box(W * .5 * s, H * .16 * s, ['#8fdcf0', '#b4e9f6', '#dbf6fc'][i], '#1d8fb5', k * .6, 0, -H / 2 + H * .08 * s)).join('');
+  return box(w, l, '#eadfca', '#9b8867', k) + `<path d="${c}" stroke="#c9b893" stroke-width="${n2(k * .6)}"/>` + box(W, H, '#35b7e0', '#1779a0', k * 1.6) + steps + `<path d="${d}" fill="none" stroke="#c9f0fb" stroke-width="${n2(k * 1.2)}" stroke-linecap="round"/>`;
+}
+// Tables with chairs under a cut-away roof
+function resto(w, l) {
+  const m = Math.min(w, l), k = m * .018, p = m * .07, kit = w * .24, W = w - 2 * p - kit, H = l - 2 * p, nx = Math.max(1, Math.round(W / (m * .42))), ny = Math.max(1, Math.round(H / (m * .42)));
+  let o = box(w, l, '#8c4a2f', '#4f2613', k) + box(w - 2 * p, l - 2 * p, '#f3dfc0', '#b98d5c', k * .7) + box(kit, H, '#c7ccd1', '#6d7782', k * .7, w / 2 - p - kit / 2) + [-.25, .05, .3].map(t => `<circle cx="${n2(w / 2 - p - kit / 2)}" cy="${n2(t * H)}" r="${n2(kit * .2)}" fill="#3f474f"/>`).join('');
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) {
+    const x = -w / 2 + p + W * (i + .5) / nx, y = -H / 2 + H * (j + .5) / ny, r = m * .085;
+    for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) o += box(r * .85, r * .85, '#3c7d6b', '#1f4c40', k * .5, x + a * r * 1.5, y + b * r * 1.5, r * .2);
+    o += `<circle cx="${n2(x)}" cy="${n2(y)}" r="${n2(r)}" fill="#fff" stroke="#8c4a2f" stroke-width="${n2(k)}"/><circle cx="${n2(x)}" cy="${n2(y)}" r="${n2(r * .45)}" fill="#e9732f"/>`;
+  }
+  return o + door(l / 2, m);
+}
+function cottage(w, l) {
+  const x = w / 2, y = l / 2, m = Math.min(w, l), k = m * .015; let d = '', e = '';
+  for (let i = 0; i < 64; i++) { const t = i / 64 * 4, s = Math.floor(t), q = (t - s) * 2 - 1, p = [[q * x, -y], [x, q * y], [-q * x, y], [-x, -q * y]][s]; d += `M${n2(p[0] * .1)} ${n2(p[1] * .1)}L${n2(p[0] * (i % 2 ? .98 : .9))} ${n2(p[1] * (i % 2 ? .98 : .9))}`; }
+  for (const f of [.36, .64]) e += `M${n2(-x * f)} ${n2(-y * f)}H${n2(x * f)}V${n2(y * f)}H${n2(-x * f)}Z`;
+  return box(w, l, '#d9b25f', '#7b5a1e', k * 1.6) + `<path d="${d}" stroke="#a27a2e" stroke-width="${n2(k)}"/><path d="${e}" fill="none" stroke="#8c6724" stroke-width="${n2(k * 1.3)}"/><path d="M${n2(-x)} ${n2(-y)}L${n2(x)} ${n2(y)}M${n2(x)} ${n2(-y)}L${n2(-x)} ${n2(y)}" stroke="#f1d793" stroke-width="${n2(k * 1.8)}"/>` + box(m * .16, m * .16, '#7b5a1e', '#5a4012', k) + door(y, m);
+}
+function hotel(w, l) {
+  const m = Math.min(w, l), k = m * .018, p = m * .06; let o = box(w, l, '#5d6f82', '#26323f', k * 1.3) + box(w - 2 * p, l - 2 * p, '#c9d3dc', '#7d8c9b', k * .7);
+  const n = Math.max(2, Math.round(w / m * 2));
+  for (let i = 0; i < n; i++) { const x = -w / 2 + p + (w - 2 * p) * (i + .5) / n; o += box(m * .2, m * .16, '#eef2f5', '#55636f', k * .8, x, -l * .24) + `<circle cx="${n2(x)}" cy="${n2(-l * .24)}" r="${n2(m * .055)}" fill="none" stroke="#55636f" stroke-width="${n2(k)}"/>`; }
+  const g = (w - 2 * p) * .7, G = l * .26; o += box(g, G, '#24466b', '#132a44', k, 0, l * .16); let d = '';
+  for (let i = 1; i < 8; i++) d += `M${n2(-g / 2 + g * i / 8)} ${n2(l * .16 - G / 2)}v${n2(G)}`;
+  return o + `<path d="${d}M${n2(-g / 2)} ${n2(l * .16)}h${n2(g)}" stroke="#7fb0dc" stroke-width="${n2(k * .7)}"/>` + door(l / 2, m);
+}
+function hall(w, l) {
+  const m = Math.min(w, l), k = m * .015, p = m * .05, W = w - 2 * p, H = l - 2 * p, st = H * .2; let o = box(w, l, '#6b3f63', '#38203a', k * 1.4) + box(W, H, '#f0e2e6', '#a98aa4', k * .7) + box(W * .72, st, '#c98a3c', '#7a4e16', k, 0, -H / 2 + st / 2) + box(W * .72, st * .16, '#b3262e', '#7a1118', k * .5, 0, -H / 2 + st * .1);
+  const N = Math.max(3, Math.round(H * .62 / (m * .11)));
+  for (let i = 0; i < N; i++) for (const s of [-1, 1]) o += box(W * .36, m * .05, '#9c3f6c', '#5f1f40', k * .5, s * W * .23, -H / 2 + st + H * .08 + H * .66 * (i + .5) / N, m * .012);
+  return o + door(l / 2, m);
+}
+function car(x, y, s, c) { return `<g transform="translate(${n2(x)} ${n2(y)}) scale(${n2(s)})"><rect x="-.9" y="-2.1" width="1.8" height="4.2" rx=".5" fill="${c}" stroke="#1b232c" stroke-width=".12"/><path d="M-.65 -.95Q0 -1.3 .65 -.95L.55 -.3H-.55ZM-.55 1.15H.55L.65 1.6Q0 1.8 -.65 1.6Z" fill="#cfe4f2"/></g>`; }
+function parking(w, l) {
+  const across = w >= l, a = across ? w : l, b = across ? l : w, n = Math.max(1, Math.round(a / Math.max(2.5, b * .48))), k = Math.min(w, l) * .02, bay = a / n, s = Math.min(bay / 2.4, b / 5); let d = '', c = '';
+  for (let i = 0; i <= n; i++) d += `M${n2(-a / 2 + bay * i)} ${n2(-b / 2)}V${n2(b * .42)}`;
+  for (let i = 0; i < n; i++) if (n < 3 || i % 3 !== 1) c += car(-a / 2 + bay * (i + .5), -b * .02, s, ['#d8473c', '#f2f4f6', '#3b7dc4', '#f0b429'][i % 4]);
+  return box(w, l, '#5b646e', '#2c333a', k) + `<g transform="rotate(${across ? 0 : 90})"><path d="${d}" stroke="#fff" stroke-width="${n2(k * 1.4)}"/>${c}</g>`;
+}
+function court(w, l) {
+  const k = Math.min(w, l) * .02, up = l >= w, a = up ? w : l, b = up ? l : w, A = a * .84, B = b * .86;
+  return box(w, l, '#2f8f6b', '#17553d', k) + `<g transform="rotate(${up ? 0 : 90})">` + box(A, B, '#3f78c2', '#fff', k * 1.3) + `<path d="M${n2(-A * .4)} ${n2(-B / 2)}V${n2(B / 2)}M${n2(A * .4)} ${n2(-B / 2)}V${n2(B / 2)}M${n2(-A / 2)} ${n2(-B * .16)}H${n2(A / 2)}M${n2(-A / 2)} ${n2(B * .16)}H${n2(A / 2)}M0 ${n2(-B / 2)}V${n2(-B * .16)}M0 ${n2(B / 2)}V${n2(B * .16)}" stroke="#fff" stroke-width="${n2(k)}"/><path d="M${n2(-a * .48)} 0H${n2(a * .48)}" stroke="#14202e" stroke-width="${n2(k * 1.8)}"/></g>`;
+}
+function play(w, l) {
+  const m = Math.min(w, l), k = m * .02, X = w / 2, Y = l / 2;
+  return box(w, l, '#f1d9a0', '#a9853f', k * 1.3, 0, 0, m * .05) +
+    `<g transform="translate(${n2(-X * .45)} ${n2(-Y * .3)})">` + box(m * .22, m * .22, '#d8473c', '#7c1c15', k) + box(m * .13, m * .42, '#f6c430', '#98700a', k, 0, m * .32, m * .05) + '</g>' +
+    `<g transform="translate(${n2(X * .42)} ${n2(-Y * .35)})"><path d="M${n2(-m * .22)} 0H${n2(m * .22)}M${n2(-m * .22)} ${n2(-m * .1)}V${n2(m * .1)}M${n2(m * .22)} ${n2(-m * .1)}V${n2(m * .1)}M${n2(-m * .09)} 0V${n2(m * .1)}M${n2(m * .09)} 0V${n2(m * .1)}" stroke="#2f6fb4" stroke-width="${n2(k * 1.6)}"/>` + box(m * .11, m * .05, '#1d4a7c', '#0e2a49', k * .4, -m * .09, m * .12) + box(m * .11, m * .05, '#1d4a7c', '#0e2a49', k * .4, m * .09, m * .12) + '</g>' +
+    `<g transform="translate(${n2(X * .4)} ${n2(Y * .42)})"><circle r="${n2(m * .17)}" fill="#46a06a" stroke="#1f5c39" stroke-width="${n2(k)}"/><path d="M${n2(-m * .17)} 0H${n2(m * .17)}M0 ${n2(-m * .17)}V${n2(m * .17)}" stroke="#fff" stroke-width="${n2(k)}"/></g>`;
+}
+function shop(w, l) {
+  const m = Math.min(w, l), k = m * .02, a = l * .24, n = Math.max(4, Math.round(w / m * 6)); let o = box(w, l, '#d5dadf', '#4b5661', k * 1.3) + box(w * .86, (l - a) * .8, '#eef1f3', '#97a2ac', k * .7, 0, -a / 2);
+  for (let i = 0; i < n; i++) o += `<rect x="${n2(-w / 2 + w * i / n)}" y="${n2(l / 2 - a)}" width="${n2(w / n)}" height="${n2(a)}" fill="${i % 2 ? '#fff' : '#e2483d'}"/>`;
+  return o + `<rect x="${n2(-w / 2)}" y="${n2(l / 2 - a)}" width="${n2(w)}" height="${n2(a)}" fill="none" stroke="#7c1c15" stroke-width="${n2(k)}"/>` + door(l / 2, m);
+}
+function other(w, l) {
+  const m = Math.min(w, l), k = m * .025; let d = ''; const s = m * .2;
+  for (let c = -(w + l) / 2 + s; c < (w + l) / 2; c += s) { const x0 = Math.max(-w / 2, c - l / 2), x1 = Math.min(w / 2, c + l / 2); if (x1 > x0) d += `M${n2(x0)} ${n2(c - x0)}L${n2(x1)} ${n2(c - x1)}`; }
+  return box(w, l, '#e8e3f0', '#4a4160', k * 1.4) + `<path d="${d}" stroke="#a79dbd" stroke-width="${n2(k * .6)}"/>` + box(w, l, 'none', '#4a4160', k * 1.4) + door(l / 2, m);
+}
+const RECT = { house, temple, toilet, room, shed, tank, crop, pool, resto, cottage, hotel, hall, parking, court, play, shop, other };
 
 // Inner SVG for a rect or round object, in metres.
-export function drawSymbol(type, w, l) {
-  if (RECT[type]) return RECT[type](w, l);
+// shape = marked outline in fractions of w and l; the picture is cut to it (L-shaped houses, curved pools).
+let clipId = 0;
+export function drawSymbol(type, w, l, shape) {
+  if (RECT[type]) {
+    const pic = RECT[type](w, l); if (!shape) return pic;
+    const id = 'cut' + (++clipId), d = `M${P(shape.map(p => [p[0] * w, p[1] * l]))}Z`;
+    return `<defs><clipPath id="${id}"><path d="${d}"/></clipPath></defs><g clip-path="url(#${id})">${pic}</g><path d="${d}" fill="none" stroke="#1f2a36" stroke-width="${n2(Math.min(w, l) * .03)}" stroke-linejoin="round"/>`;
+  }
   return `<g transform="scale(${n2(w / 100)})">${(ROUND[type] || ROUND.tree)()}</g>`;
 }
 export const roundInner = type => (ROUND[type] || ROUND.tree)();
@@ -191,7 +279,10 @@ export function lineSVG(type, pts, u = 1) {
   return S(.6);
 }
 export function areaSVG(type, pts, u = 1) {
-  const t = TYPES[type]; return `<path d="M${P(pts)}Z" fill="${t.fill}" fill-opacity=".85" stroke="${t.color}" stroke-width="${n2(.5 * u)}" stroke-linejoin="round"/>`;
+  const t = TYPES[type], d = `M${P(pts)}Z`;
+  if (type === 'mark') return `<path d="${d}" fill="${t.fill}" fill-opacity=".5" stroke="${t.color}" stroke-width="${n2(.45 * u)}" stroke-dasharray="${n2(1.6 * u)} ${n2(.9 * u)}" stroke-linejoin="round"/>`;
+  if (type === 'lawn') { const id = 'lawn' + (++clipId), g = n2(3.4 * u); return `<defs><pattern id="${id}" width="${g}" height="${g}" patternUnits="userSpaceOnUse"><path d="M${n2(.6 * u)} ${n2(1.3 * u)}l${n2(-.25 * u)} ${n2(-.7 * u)}m${n2(.25 * u)} ${n2(.7 * u)}v${n2(-.9 * u)}m0 ${n2(.9 * u)}l${n2(.3 * u)} ${n2(-.7 * u)}M${n2(2.3 * u)} ${n2(3 * u)}l${n2(-.25 * u)} ${n2(-.7 * u)}m${n2(.25 * u)} ${n2(.7 * u)}v${n2(-.9 * u)}m0 ${n2(.9 * u)}l${n2(.3 * u)} ${n2(-.7 * u)}" stroke="#3f7d2a" stroke-width="${n2(.17 * u)}" fill="none" stroke-linecap="round"/></pattern></defs><path d="${d}" fill="${t.fill}"/><path d="${d}" fill="url(#${id})" stroke="${t.color}" stroke-width="${n2(.5 * u)}" stroke-linejoin="round"/>`; }
+  return `<path d="M${P(pts)}Z" fill="${t.fill}" fill-opacity=".85" stroke="${t.color}" stroke-width="${n2(.5 * u)}" stroke-linejoin="round"/>`;
 }
 
 // Small standalone picture for menus, legends and tables.
@@ -199,6 +290,7 @@ export function iconSVG(type, px = 44) {
   const t = TYPES[type] || TYPES.tree; let v;
   if (t.geom === 'rect') { const k = 88 / Math.max(t.w, t.l); v = `<g transform="scale(${n2(k)})">${drawSymbol(type, t.w, t.l)}</g>`; }
   else if (t.geom === 'round') v = roundInner(type);
+  else if (type === 'lawn' || type === 'mark') v = areaSVG(type, [[-42, -20], [-10, -38], [38, -30], [42, 22], [4, 38], [-36, 28]], 7);
   else if (t.geom === 'poly') v = `<path d="M-38 -14Q-20 -42 10 -34T42 4T8 34T-34 20Z" fill="${t.fill}" stroke="${t.color}" stroke-width="5"/>`;
   else v = lineSVG(type, type === 'slope' ? [[-36, -30], [36, 30]] : type === 'stream' ? [[-42, 12], [-24, -8], [-4, 6], [16, 10], [42, -14]] : type === 'path' ? [[-40, 24], [-12, 10], [10, -8], [40, -22]] : [[-46, 0], [46, 0]], { slope: 11, fence: 13, wall: 20, power: 11 }[type] || 10);
   return `<svg class="sym" width="${px}" height="${px}" viewBox="-50 -50 100 100" aria-hidden="true">${v}</svg>`;

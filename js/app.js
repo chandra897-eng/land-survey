@@ -925,7 +925,7 @@ function renderResult(id, keepView = false) {
     <h2 class="sec">Rooms, trees and slopes</h2>
     <div class="card flat add-card">
       ${s.features?.length ? `<div class="obj-list">${Object.entries(s.features.reduce((a, f) => (a[f.type] = (a[f.type] || 0) + 1, a), {})).map(([k, n]) => `<span>${iconSVG(k, 30)}${esc(typeOf({ type: k }).name)}${n > 1 ? ` × ${n}` : ''}</span>`).join('')}</div>`
-        : `<div class="add-pics">${['house', 'temple', 'toilet', 'coconut', 'banana', 'jack'].map(k => iconSVG(k, 44)).join('')}</div><p class="hint">Go back into the plot and mark houses, temples, washrooms, wells, trees and slopes on the plan.</p>`}
+        : `<div class="add-pics">${['house', 'temple', 'pool', 'resto', 'coconut', 'banana'].map(k => iconSVG(k, 44)).join('')}</div><p class="hint">Go back into the plot, mark the corners of each building, and choose what it is. Add pools, lawns, trees and slopes too.</p>`}
       <button class="btn primary wide" id="rObj">${s.features?.length ? 'Add or change objects' : 'Add to the plan'}</button>
     </div>
 

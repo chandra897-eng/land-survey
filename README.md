@@ -81,6 +81,8 @@ the steps and see a sample report. Practice reports are watermarked *PRACTICE ·
 
 Open the finished survey → **Add to the plan**. Choose a house, temple, washroom, well, tree, slope, road and so on.
 
+- **Mark its corners first** (best for buildings, pools and lawns): mark each corner, starting with the front side, then choose
+  what it is. The picture takes the size, direction and shape you marked. Tap it later to change the type or type exact tape sizes.
 - **Place here:** move the map under the crosshair. **Use GPS:** stand there for 10 seconds.
   **Tape from 2 corners:** measure from two boundary corners. This is the most exact way for small buildings.
 - Then enter the size, the way the front faces, and a name. For a slope, enter the height drop to get the gradient.

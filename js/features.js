@@ -41,6 +41,7 @@ export function anchorFromCentre(f, c) {
 // Footprint corners: front-left, front-right, back-right, back-left.
 export function footprint(f, stations) {
   const c = centre(f, stations), { w, l } = dims(f), d = dirs(f.rot ?? 180);
+  if (f.shape) return f.shape.map(([u, v]) => G.offsetLatLon(c.lat, c.lon, v * l * d.f.x + u * w * d.right.x, v * l * d.f.y + u * w * d.right.y));
   return [[1, -1], [1, 1], [-1, 1], [-1, -1]].map(([a, b]) => G.offsetLatLon(c.lat, c.lon, a * d.f.x * l / 2 + b * d.right.x * w / 2, a * d.f.y * l / 2 + b * d.right.y * w / 2));
 }
 export const lineLength = pts => pts.slice(1).reduce((a, p, i) => a + G.inverse(pts[i].lat, pts[i].lon, p.lat, p.lon).s, 0);
@@ -64,6 +65,50 @@ export function setback(f, stations) {
 
 export function polyArea(pts) { const pl = G.localPlane(pts); return Math.abs(G.shoelace(pts.map(p => pl.project(p.lat, p.lon)))); }
 
+// Turns a marked outline (first two points = the front) into a building of type rect: size, direction and, when it
+// is not a plain rectangle, its shape in fractions of the width and depth.
+export function fitRect(pts) {
+  const pl = G.localPlane(pts), xy = pts.map(p => pl.project(p.lat, p.lon)), n = xy.length;
+  let sx = 0, sy = 0, area = 0, cx = 0, cy = 0;
+  xy.forEach((p, i) => {
+    const q = xy[(i + 1) % n], dx = q.x - p.x, dy = q.y - p.y, L = Math.hypot(dx, dy), a = Math.atan2(dy, dx) * 4, c = p.x * q.y - q.x * p.y;
+    sx += L * Math.cos(a); sy += L * Math.sin(a); area += c / 2; cx += (p.x + q.x) * c; cy += (p.y + q.y) * c;
+  });
+  if (Math.abs(area) < 0.05) return null;
+  const base = Math.atan2(sy, sx) / 4, e = { x: xy[1].x - xy[0].x, y: xy[1].y - xy[0].y }, s = area > 0 ? 1 : -1;
+  const out = Math.atan2(-e.x * s, e.y * s);                                   // outward from the first side
+  const ang = base + Math.round((out - base) / (Math.PI / 2)) * Math.PI / 2, f = { x: Math.cos(ang), y: Math.sin(ang) }, r = { x: -f.y, y: f.x };
+  const uv = xy.map(p => [p.x * r.x + p.y * r.y, p.x * f.x + p.y * f.y]);
+  const len = (i, j) => Math.hypot(xy[i].x - xy[j].x, xy[i].y - xy[j].y);
+  let w, l, u0, v0, shape = null;
+  const square = n === 4 && [0, 1, 2, 3].every(i => { const a = xy[(i + 3) % 4], b = xy[i], c = xy[(i + 1) % 4], d = Math.abs(((b.x - a.x) * (c.x - b.x) + (b.y - a.y) * (c.y - b.y)) / (len((i + 3) % 4, i) * len(i, (i + 1) % 4) || 1)); return d < 0.26; });
+  if (square) {                                                                // four near-right angles: opposite sides are averaged
+    w = (len(0, 1) + len(2, 3)) / 2; l = (len(1, 2) + len(3, 0)) / 2;
+    u0 = uv.reduce((a, p) => a + p[0], 0) / 4; v0 = uv.reduce((a, p) => a + p[1], 0) / 4;
+  } else {
+    const us = uv.map(p => p[0]), vs = uv.map(p => p[1]), a = Math.min(...us), b = Math.max(...us), c = Math.min(...vs), d = Math.max(...vs);
+    w = b - a; l = d - c; u0 = (a + b) / 2; v0 = (c + d) / 2;
+    shape = uv.map(p => [+((p[0] - u0) / w).toFixed(4), +((p[1] - v0) / l).toFixed(4)]);
+  }
+  const c = G.offsetLatLon(pl.lat0, pl.lon0, u0 * r.x + v0 * f.x, u0 * r.y + v0 * f.y);
+  return { ...c, w: +w.toFixed(3), l: +l.toFixed(3), rot: +G.norm360(90 - ang * 180 / Math.PI).toFixed(1), shape };
+}
+// Gives an object another use and fits the new picture to the place and size it already has.
+export function retype(f, type, stations) {
+  const from = typeOf(f).geom, to = TYPES[type].geom, name = f.name;
+  if (from === to && to === 'rect') { f.type = type; return f; }
+  const ring = from === 'rect' ? footprint(f, stations) : from === 'round' ? footprint({ ...f, type: 'other', at: undefined, w: f.d, l: f.d, rot: 180 }, stations) : f.pts;
+  const o = { id: f.id, type, src: f.src }; if (f.acc) o.acc = f.acc; if (name) o.name = name;
+  if (to === 'poly') o.pts = ring.map(p => ({ lat: p.lat, lon: p.lon }));
+  else {
+    const r = fitRect(ring); if (!r) return null;
+    o.lat = r.lat; o.lon = r.lon;
+    if (to === 'rect') { o.w = r.w; o.l = r.l; o.rot = r.rot; if (r.shape) o.shape = r.shape; } else o.d = +((r.w + r.l) / 2).toFixed(3);
+    o.marked = to === 'rect' ? { w: 1, l: 1 } : { w: 1 };
+  }
+  return o;
+}
+
 // Everything the report and the exports need, in one list.
 export function describe(survey) {
   return (survey.features || []).filter(f => TYPES[f.type]).map(f => {
@@ -74,7 +119,7 @@ export function describe(survey) {
       if (f.type === 'slope' && f.fall > 0) o.grade = f.fall / o.length * 100;
     } else {
       o.c = centre(f, survey.stations); Object.assign(o, dims(f));
-      if (t.geom === 'rect') { o.ring = footprint(f, survey.stations); o.area = o.w * o.l; }
+      if (t.geom === 'rect') { o.ring = footprint(f, survey.stations); o.area = f.shape ? polyArea(o.ring) : o.w * o.l; }
       o.set = setback(f, survey.stations);
     }
     return o;

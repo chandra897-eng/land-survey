@@ -23,7 +23,8 @@ export function drawFeatures(map, group, survey, { selected, draggable = false, 
       const base = { interactive: !!pick, bubblingMouseEvents: false };
       if (sel) (t.geom === 'poly' ? L.polygon : L.polyline)(ll, { color: '#ffd400', weight: 11, opacity: .8, fill: false, interactive: false }).addTo(group);
       const add = o => { const y = (t.geom === 'poly' ? L.polygon : L.polyline)(ll, { ...base, ...o }).addTo(group); if (pick) y.on('click', pick); };
-      if (t.geom === 'poly') add({ color: t.color, weight: 2.5, fillColor: t.fill, fillOpacity: .6 });
+      if (f.type === 'mark') add({ color: '#fff', weight: 3.5, dashArray: '8 6', fillColor: t.fill, fillOpacity: .45 });
+      else if (t.geom === 'poly') add({ color: t.color, weight: 2.5, fillColor: t.fill, fillOpacity: .6 });
       else if (f.type === 'path') { add({ color: t.color, weight: 9 }); add({ color: '#efe6d4', weight: 6 }); }
       else if (f.type === 'road') { add({ color: t.color, weight: 13 }); add({ color: '#fff', weight: 1.5, dashArray: '8 7' }); }
       else if (f.type === 'power') { add({ color: '#fff', weight: 5 }); add({ color: t.color, weight: 3, dashArray: '10 5' }); }
@@ -33,7 +34,8 @@ export function drawFeatures(map, group, survey, { selected, draggable = false, 
         const e = f.pts.at(-1), s0 = f.pts[0], b = G.quickBearing(s0, e);
         L.marker([e.lat, e.lon], { interactive: false, icon: L.divIcon({ className: '', iconSize: [22, 22], html: `<svg width="22" height="22" viewBox="-11 -11 22 22" style="transform:rotate(${b}deg)"><path d="M0 -4L7 9H-7Z" fill="${t.color}" stroke="#fff" stroke-width="1.5"/></svg>` }) }).addTo(group);
       } else { add({ color: '#fff', weight: 6 }); add({ color: t.color, weight: 4 }); }
-      tag(t.geom === 'poly' ? { lat: f.pts.reduce((a, p) => a + p.lat, 0) / f.pts.length, lon: f.pts.reduce((a, p) => a + p.lon, 0) / f.pts.length } : { lat: (f.pts[0].lat + f.pts[1].lat) / 2, lon: (f.pts[0].lon + f.pts[1].lon) / 2 }, f, 8);
+      if (f.type === 'mark' && !f.name) tag({ lat: f.pts.reduce((a, p) => a + p.lat, 0) / f.pts.length, lon: f.pts.reduce((a, p) => a + p.lon, 0) / f.pts.length }, { type: 'mark', name: 'Tap to choose' }, -8);
+      else tag(t.geom === 'poly' ? { lat: f.pts.reduce((a, p) => a + p.lat, 0) / f.pts.length, lon: f.pts.reduce((a, p) => a + p.lon, 0) / f.pts.length } : { lat: (f.pts[0].lat + f.pts[1].lat) / 2, lon: (f.pts[0].lon + f.pts[1].lon) / 2 }, f, 8);
       if (sel && onVertex) f.pts.forEach((p, i) => {
         L.marker([p.lat, p.lon], { draggable: true, zIndexOffset: 900, icon: L.divIcon({ className: '', iconSize: [30, 30], html: '<div class="vtx"></div>' }) }).addTo(group)
           .on('dragend', e => { const q = e.target.getLatLng(); onVertex(f.id, i, { lat: q.lat, lon: q.lng }); });
@@ -41,13 +43,13 @@ export function drawFeatures(map, group, survey, { selected, draggable = false, 
       return;
     }
     const c = F.centre(f, survey.stations), { w, l } = F.dims(f), mpp = metresPerPx(c.lat, z);
-    const min = t.geom === 'rect' ? 24 : 26, k = Math.max(1, min * mpp / Math.max(w, l));       // keep small things visible
-    const D = Math.hypot(w, l) * 1.16, px = Math.max(34, D / mpp * k), vb = px * mpp / k;
+    const min = t.geom === 'rect' ? 12 : 26, k = Math.max(1, min * mpp / Math.max(w, l));       // keep small things visible
+    const D = Math.hypot(w, l) * 1.16, px = Math.max(t.geom === 'rect' ? 18 : 34, D / mpp * k), vb = px * mpp / k;
     const rot = t.geom === 'rect' ? (f.rot ?? 180) - 180 : 0;
     const halo = sel ? (t.geom === 'rect' ? `<rect x="${-w / 2}" y="${-l / 2}" width="${w}" height="${l}" fill="none" stroke="#ffd400" stroke-width="${vb * .09}"/>` : `<circle r="${w / 2}" fill="none" stroke="#ffd400" stroke-width="${vb * .1}"/>`) : '';
     const dot = sel && f.at === 'k' && t.geom === 'rect' ? `<circle cx="${-w / 2}" cy="${l / 2}" r="${vb * .055}" fill="#d23c3c" stroke="#fff" stroke-width="${vb * .02}"/>` : '';
     const m = L.marker([c.lat, c.lon], { draggable, interactive: !!pick, zIndexOffset: sel ? 800 : t.geom === 'rect' ? 0 : 200,
-      icon: L.divIcon({ className: 'obj', iconSize: [px, px], html: `<svg width="${px}" height="${px}" viewBox="${-vb / 2} ${-vb / 2} ${vb} ${vb}"><g transform="rotate(${rot})">${halo}${drawSymbol(f.type, w, l)}${dot}</g></svg>` }) }).addTo(group);
+      icon: L.divIcon({ className: 'obj', iconSize: [px, px], html: `<svg width="${px}" height="${px}" viewBox="${-vb / 2} ${-vb / 2} ${vb} ${vb}"><g transform="rotate(${rot})">${halo}${drawSymbol(f.type, w, l, f.shape)}${dot}</g></svg>` }) }).addTo(group);
     tag(c, f, (t.geom === 'rect' ? Math.max(...F.footprint(f, survey.stations).map(p => (c.lat - p.lat) * 110600)) : l / 2) / mpp * k + 4);
     if (pick) m.on('click', pick);
     if (draggable) m.on('dragend', e => { const q = e.target.getLatLng(); onMove(f.id, { lat: q.lat, lon: q.lng }); });
@@ -57,7 +59,7 @@ export function drawFeatures(map, group, survey, { selected, draggable = false, 
 }
 
 export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, stationsOf, fmtLen, unit, readTape, lenInputs }) {
-  let map, group, base, me, s, st, mode, cat = 'build', sel = null, draft = null, onDone, off = null, rec = null, recent = [], ghostZoom;
+  let map, group, base, me, live = null, s, st, mode, cat = 'build', sel = null, draft = null, onDone, off = null, rec = null, recent = [], ghostZoom;
   const sheet = () => $('objSheet');
   const ringOf = () => st.map(p => [p.lat, p.lon]);
   const find = id => s.features.find(f => f.id === id);
@@ -91,6 +93,7 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
       L.polyline(draft.pts.map(p => [p.lat, p.lon]), { color: c, weight: 4, interactive: false }).addTo(group);
       draft.pts.forEach(p => L.marker([p.lat, p.lon], { interactive: false, icon: L.divIcon({ className: '', iconSize: [30, 30], html: '<div class="vtx"></div>' }) }).addTo(group));
     }
+    live = null; if (mode === 'place' && draft?.pts?.length) { const q = draft.pts.at(-1), c = focusLL(); live = L.polyline([[q.lat, q.lon], [c.lat, c.lon]], { color: '#ffd400', weight: 2.5, dashArray: '5 6', interactive: false }).addTo(group); }
     ghost();
   }
   function ghost() {
@@ -98,18 +101,21 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     const p = focusPx(), t = TYPES[draft.type]; g.style.left = p.x + 'px'; g.style.top = p.y + 'px';
     if (t.geom === 'line' || t.geom === 'poly') { $('objGhostSym').innerHTML = ''; return; }
     const { w, l } = F.dims(draft), mpp = metresPerPx(focusLL().lat, map.getZoom()), px = Math.max(34, Math.hypot(w, l) * 1.16 / mpp), vb = Math.max(w, l) / mpp < 24 ? Math.hypot(w, l) * 1.16 : px * mpp;
-    $('objGhostSym').innerHTML = `<svg width="${px}" height="${px}" viewBox="${-vb / 2} ${-vb / 2} ${vb} ${vb}"><g transform="rotate(${t.geom === 'rect' ? (draft.rot ?? 180) - 180 : 0})">${drawSymbol(draft.type, w, l)}</g></svg>`;
+    $('objGhostSym').innerHTML = `<svg width="${px}" height="${px}" viewBox="${-vb / 2} ${-vb / 2} ${vb} ${vb}"><g transform="rotate(${t.geom === 'rect' ? (draft.rot ?? 180) - 180 : 0})">${drawSymbol(draft.type, w, l, draft.shape)}</g></svg>`;
   }
 
   // ---- Sheet: menu ----
   function menu() {
     const spot = focusLL(); mode = 'menu'; sel = null; draft = null;
     const list = s.features;
-    sheet().innerHTML = `<div class="sheet-head"><div><div class="step-k">After the boundary</div><div class="step-t">Add to the plan</div></div><button class="btn primary sm" id="oDone">Done</button></div>
+    sheet().innerHTML = `<div class="sheet-head"><div><div class="step-k">After the boundary</div><div class="step-t">Add to the plan</div></div><button class="btn sm" id="oDone">Done</button></div>
+      <button class="btn primary big wide" id="oMark">Mark its corners first</button>
+      <p class="hint" style="margin:8px 0 12px">Mark the corners of a house, pool or lawn, then choose what it is. The picture takes the size and shape you marked. For trees, or to type a size, pick from below.</p>
       <div class="seg" role="tablist">${Object.entries(CATS).map(([k, n]) => `<button role="tab" aria-selected="${k === cat}" data-cat="${k}">${n}</button>`).join('')}</div>
       <div class="obj-grid">${Object.entries(TYPES).filter(([, t]) => t.cat === cat).map(([k, t]) => `<button data-type="${k}">${iconSVG(k, 46)}<span>${t.name}</span></button>`).join('')}</div>
-      ${list.length ? `<h2 class="sec">On this plan (${list.length})</h2><div class="obj-list">${list.map(f => `<button data-pick="${f.id}">${iconSVG(f.type, 28)}<span>${esc(f.name || typeOf(f).name)}</span></button>`).join('')}</div>` : '<p class="hint" style="margin-top:12px">Choose what you want to draw. You can move, resize or delete it any time.</p>'}`;
+      ${list.length ? `<h2 class="sec">On this plan (${list.length})</h2><div class="obj-list">${list.map(f => `<button data-pick="${f.id}">${iconSVG(f.type, 28)}<span>${esc(f.name || typeOf(f).name)}</span></button>`).join('')}</div>` : ''}`;
     $('oDone').onclick = () => onDone();
+    $('oMark').onclick = () => start('mark');
     sheet().querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { cat = b.dataset.cat; menu(); });
     sheet().querySelectorAll('[data-type]').forEach(b => b.onclick = () => start(b.dataset.type));
     sheet().querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { const f = find(b.dataset.pick); select(f.id); centreOn(f.pts ? f.pts[0] : F.centre(f, st)); });
@@ -123,18 +129,19 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     delete draft.tie; delete draft.name; delete draft.at; delete draft.acc;
     if (t.geom === 'rect') { draft.w ??= t.w; draft.l ??= t.l; draft.rot ??= 180; } else if (t.geom === 'round') draft.d ??= t.d; else draft.pts = [];
     mode = 'place'; sel = null; const at = focusLL();
-    placeSheet(); centreOn(F.isInside(at, st) ? at : L.latLngBounds(ringOf()).getCenter(), Math.max(19, map.getZoom()));
+    placeSheet(); centreOn(F.isInside(at, st) ? at : L.latLngBounds(ringOf()).getCenter(), Math.max(type === 'mark' ? 20 : 19, map.getZoom()));
     redraw();
   }
   function placeSheet() {
     const t = TYPES[draft.type], line = !!draft.pts, n = draft.pts?.length || 0, slope = draft.type === 'slope';
     const need = t.geom === 'poly' ? 3 : 2;
-    const head = line ? (slope ? (n ? 'Now mark the low end' : 'Mark the high end of the slope') : n ? `Mark point ${n + 1}` : 'Mark the first point') : `Place: ${t.name}`;
+    const mark = draft.type === 'mark', side = n ? G.inverse(draft.pts[n - 1].lat, draft.pts[n - 1].lon, focusLL().lat, focusLL().lon).s : 0;
+    const head = mark ? ['Mark the front-left corner', 'Now the front-right corner', 'Now the next corner', 'Now the next corner'][n] || `Corner ${n + 1}, or finish` : line ? (slope ? (n ? 'Now mark the low end' : 'Mark the high end of the slope') : n ? `Mark point ${n + 1}` : 'Mark the first point') : `Place: ${t.name}`;
     sheet().innerHTML = `<div class="sheet-head"><div class="obj-title">${iconSVG(draft.type, 40)}<div class="step-t">${head}</div></div><button class="btn sm" id="pCancel">Cancel</button></div>
-      <p class="hint">Move the map until the ${line ? 'cross is on the spot' : 'object is where it should be'}. On a computer you can also click the spot.</p>
-      <div class="actions"><button class="btn primary big span" id="pHere">${line ? 'Add this point' : 'Place here'}</button>
+      ${mark ? `<p class="hint">${n < 2 ? 'Start with the front side, where the door is. ' : n >= 4 ? 'Go on for an L-shape or a curved edge. ' : ''}Move the map until the cross is on the corner. <b id="pLen">${n ? `From the last corner: ${fmtLen(side)}` : ''}</b></p>` : `<p class="hint">Move the map until the ${line ? 'cross is on the spot' : 'object is where it should be'}. On a computer you can also click the spot.</p>`}
+      <div class="actions"><button class="btn primary big span" id="pHere">${mark ? 'Mark this corner' : line ? 'Add this point' : 'Place here'}</button>
         <button class="btn" id="pGps">${t.geom === 'rect' ? 'Use GPS at a corner' : 'Use GPS where I stand'}</button>
-        ${line ? `<button class="btn" id="pUndo" ${n ? '' : 'disabled'}>Undo point</button>${t.max === 2 ? '' : `<button class="btn ok span" id="pEnd" ${n >= need ? '' : 'disabled'}>Finish (${n} point${n === 1 ? '' : 's'})</button>`}` : '<button class="btn" id="pTape">Tape from 2 corners</button>'}</div>
+        ${line ? `<button class="btn" id="pUndo" ${n ? '' : 'disabled'}>Undo point</button>${t.max === 2 ? '' : `<button class="btn ok span" id="pEnd" ${n >= need ? '' : 'disabled'}>${mark ? `Finish (${n} corners)` : `Finish (${n} point${n === 1 ? '' : 's'})`}</button>`}` : '<button class="btn" id="pTape">Tape from 2 corners</button>'}</div>
       ${t.geom === 'rect' ? '<p class="hint" style="margin:10px 0 0">For a small building, tape from two corners is much more exact than GPS.</p>' : ''}`;
     $('pCancel').onclick = () => { stopRec(); menu(); };
     $('pHere').onclick = () => put(focusLL(), 'map');
@@ -144,12 +151,12 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     if ($('pEnd')) $('pEnd').onclick = commit;
   }
   function put(p, src, acc) {
-    if (draft.pts) { draft.pts.push({ lat: p.lat, lon: p.lon }); if (draft.pts.length === TYPES[draft.type].max) return commit(); placeSheet(); return redraw(); }
+    if (draft.pts) { draft.pts.push({ lat: p.lat, lon: p.lon }); if (src === 'gps') { draft.src = 'gps'; draft.acc = +Math.max(draft.acc || 0, acc).toFixed(1); } if (draft.pts.length === TYPES[draft.type].max) return commit(); placeSheet(); return redraw(); }
     Object.assign(draft, { lat: p.lat, lon: p.lon, src });
     if (src === 'gps') { draft.acc = +acc.toFixed(1); if (TYPES[draft.type].geom === 'rect') draft.at = 'k'; }
     commit();
   }
-  function commit() { const f = draft; draft = null; s.features.push(f); persist(); select(f.id); }
+  function commit() { const f = draft; if (f.type === 'mark' && !F.fitRect(f.pts)) return toast('These corners lie on one line. Undo one and mark it again.', 4000); draft = null; s.features.push(f); persist(); select(f.id); }
 
   function startGps() {
     if (off) return;
@@ -200,9 +207,31 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     return await p ? out : null;
   }
 
+  // ---- Sheet: what is this? ----
+  function choose(id) {
+    const f = find(id), fresh = f.type === 'mark', r = fresh ? F.fitRect(f.pts) : F.dims(f), spot = focusLL();
+    mode = 'edit'; sel = id; draft = null; let tab = fresh ? 'build' : typeOf(f).cat;
+    const paint = () => {
+      const fits = Object.entries(TYPES).filter(([k, t]) => t.cat === tab && t.geom !== 'line');
+      sheet().innerHTML = `<div class="sheet-head"><div><div class="step-t">What is this?</div><div class="hint" style="margin:2px 0 0">${r ? `Marked size ${fmtLen(r.w)} × ${fmtLen(r.l)}` : ''}</div></div><button class="btn sm" id="cLater">${fresh ? 'Decide later' : 'Back'}</button></div>
+        <div class="seg">${Object.entries(CATS).map(([k, n]) => `<button aria-selected="${k === tab}" data-cat="${k}">${n}</button>`).join('')}</div>
+        <div class="obj-grid">${fits.map(([k, t]) => `<button data-as="${k}">${iconSVG(k, 46)}<span>${t.name}</span></button>`).join('')}</div>
+        ${fresh ? '<div class="actions"><button class="btn danger span" id="cDel">Delete this outline</button></div>' : ''}`;
+      sheet().querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { tab = b.dataset.cat; paint(); });
+      sheet().querySelectorAll('[data-as]').forEach(b => b.onclick = () => {
+        const g = F.retype(f, b.dataset.as, st); if (!g) return toast('This outline is too thin. Drag its corners apart first.');
+        s.features[s.features.indexOf(f)] = g; persist(); select(id);
+      });
+      $('cLater').onclick = () => fresh ? menu() : select(id);
+      if ($('cDel')) $('cDel').onclick = async () => { if (!await confirmBox('Delete this outline?', 'Its marked corners will be removed from the plan.', 'Delete', 'danger')) return; s.features = s.features.filter(x => x.id !== id); persist(); menu(); };
+    };
+    paint(); sheet().scrollTop = 0; centreOn(spot); redraw();
+  }
+
   // ---- Sheet: edit ----
   function select(id) {
     const f = find(id); if (!f) return menu();
+    if (f.type === 'mark') return choose(id);
     const spot = focusLL(); mode = 'edit'; sel = id; draft = null;
     const t = typeOf(f), [o] = F.describe({ features: [f], stations: st }), row = (a, b) => `<div><span>${a}</span><b>${b}</b></div>`;
     let info = '';
@@ -221,14 +250,14 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
       <div class="facts">${info}</div>
       <p class="hint">Drag ${f.pts ? 'the round handles' : 'it on the map'} to move it.</p>
       <div class="actions three">${f.pts ? '' : `<button class="btn" id="eTape">${f.tie ? 'Change tape' : 'Tape it'}</button>`}${f.tie ? '<button class="btn" id="eFlip">Other side</button>' : ''}${f.type === 'slope' ? '<button class="btn" id="eRev">Reverse</button>' : ''}
-        <button class="btn" id="eMore">Add another</button><button class="btn danger" id="eDel">Delete</button></div>`;
+        ${t.geom === 'line' ? '' : '<button class="btn" id="eAs">Change type</button>'}<button class="btn" id="eMore">Add another</button><button class="btn danger" id="eDel">Delete</button></div>`;
     const upd = fn => { fn(); persist(); select(id); };
     $('eOk').onclick = () => { document.activeElement?.blur(); menu(); };
     $('eN').onchange = e => { f.name = e.target.value.trim(); persist(); };
     const len = (key, fn) => sheet().querySelectorAll(`[data-len="${key}"]`).forEach(i => i.onchange = () => {
       const v = readTape(key); if (!(v >= 0)) return toast('Enter a number.'); fn(v); persist(); redraw(); facts(f); });
     if (t.geom === 'rect') {
-      len('eW', v => { if (v > 0) f.w = v; }); len('eL', v => { if (v > 0) f.l = v; });
+      len('eW', v => { if (v > 0) { f.w = v; if (f.marked) delete f.marked.w; } }); len('eL', v => { if (v > 0) { f.l = v; if (f.marked) delete f.marked.l; } });
       const turn = a => { f.rot = Math.round(G.norm360(a) * 10) / 10; $('eDeg').textContent = Math.round(f.rot) + '°'; $('eR').value = f.rot;
         sheet().querySelectorAll('[data-face]').forEach(b => b.classList.toggle('on', +b.dataset.face === Math.round(f.rot))); redraw(); };
       sheet().querySelectorAll('[data-face]').forEach(b => b.onclick = () => { turn(+b.dataset.face); persist(); facts(f); });
@@ -236,12 +265,13 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
       // Lining up picks the direction closest to the present one, so the front does not jump around.
       $('eA').onchange = e => { if (e.target.value === '') return; const i = +e.target.value, a = st[i], b = st[(i + 1) % st.length], br = G.inverse(a.lat, a.lon, b.lat, b.lon).az1;
         const cur = f.rot ?? 180, best = [0, 90, 180, 270].map(k => G.norm360(br + k)).sort((x, y) => Math.abs((x - cur + 540) % 360 - 180) - Math.abs((y - cur + 540) % 360 - 180))[0]; turn(best); persist(); facts(f); };
-    } else if (t.geom === 'round') len('eW', v => { if (v > 0) f.d = v; });
+    } else if (t.geom === 'round') len('eW', v => { if (v > 0) { f.d = v; delete f.marked; } });
     else if (f.type === 'slope') len('eF', v => { f.fall = v; });
     if ($('eTape')) $('eTape').onclick = async () => { const r = await tapeDialog(f); if (r) { delete f.acc; upd(() => Object.assign(f, r)); centreOn(F.centre(f, st)); } };
     if ($('eFlip')) $('eFlip').onclick = () => upd(() => { f.tie.side *= -1; Object.assign(f, F.anchor(f, st)); });
     if ($('eRev')) $('eRev').onclick = () => upd(() => f.pts.reverse());
-    $('eMore').onclick = () => { const { w, l, rot, d } = f; start(f.type, JSON.parse(JSON.stringify({ w, l, rot, d }))); };
+    if ($('eAs')) $('eAs').onclick = () => choose(id);
+    $('eMore').onclick = () => { const { w, l, rot, d, shape } = f; start(f.type, JSON.parse(JSON.stringify({ w, l, rot, d, shape }))); };
     $('eDel').onclick = async () => { if (!await confirmBox('Delete this object?', `${esc(f.name || t.name)} will be removed from the plan.`, 'Delete', 'danger')) return; s.features = s.features.filter(x => x.id !== id); persist(); menu(); };
     sheet().scrollTop = 0; centreOn(spot); redraw();
   }
@@ -259,6 +289,7 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
         map = makeMap('mapObjects', { zoomControl: false }); L.control.zoom({ position: 'topleft' }).addTo(map);
         base = L.layerGroup().addTo(map); group = L.layerGroup().addTo(map);
         map.on('zoomend', () => redraw()); map.on('resize', () => ghost());
+        map.on('move', () => { const e = $('pLen'), q = draft?.pts?.at(-1); if (e && q) { const c = focusLL(); e.textContent = `From the last corner: ${fmtLen(G.inverse(q.lat, q.lon, c.lat, c.lon).s)}`; live?.setLatLngs([[q.lat, q.lon], [c.lat, c.lon]]); } });
         map.on('click', e => { if (mode === 'place') centreOn({ lat: e.latlng.lat, lon: e.latlng.lng }); else if (mode === 'edit') menu(); });
         $('objLocate').onclick = () => { startGps(); const f = recent.at(-1); if (f) centreOn(f, Math.max(19, map.getZoom())); else toast('Finding your position…'); };
       }
