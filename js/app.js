@@ -1,6 +1,6 @@
 // Land Survey — app controller: navigation, guided survey flow, results, offline maps, settings.
 import * as PDF from './pdf.js';
-import { nextTo, nextName, nextNo, askNeighbours } from './beside.js';
+import { nextTo, nextName, nextNo, askNeighbours, sideWords } from './beside.js';
 import { settle } from './features.js';
 import { createFenceUI } from './fence-ui.js';
 import * as G from './geo.js';
@@ -14,7 +14,7 @@ import * as A from './adjust.js';
 import { createObjectsUI, drawFeatures } from './objects-ui.js';
 import { iconSVG, typeOf } from './symbols.js';
 
-const APP_VERSION = '1.10.0';
+const APP_VERSION = '1.11.0';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let cfg = S.settings();
@@ -1119,6 +1119,7 @@ function renderResult(id, keepView = false) {
 
     <h2 class="sec">Around the land</h2>
     <div class="card flat around">${nextTo(sc, true).map(g => `<button data-next="${esc(g.a)}"><b>${esc(g.name)}</b><span>${g.e ? `${esc(nextName(g.e))}${g.e.no ? `<small>${esc(nextNo(g.e))}</small>` : ''}` : '<em>Who is next to it?</em>'}</span><small>${esc(g.dir)}</small></button>`).join('')}
+      ${nextTo(sc).length ? `<ul class="words">${sideWords(sc).map(t => `<li>${esc(t)}</li>`).join('')}</ul><p class="hint">Directions come from the compass by themselves. To move a name on the plan, open <b>Add to the plan</b> and drag it.</p>` : ''}
       <button class="btn ${s.beside && Object.keys(s.beside).length ? '' : 'primary'} wide" id="rNext">${s.beside && Object.keys(s.beside).length ? 'Go round all sides again' : 'Enter the neighbours'}</button>
       <div class="btn-grid"><button class="btn" id="rWay">${iconSVG('path', 28)} Add pathway</button><button class="btn" id="rTrench">${iconSVG('trench', 28)} Add water trench</button></div></div>
 

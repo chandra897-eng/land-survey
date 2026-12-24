@@ -1,7 +1,7 @@
 // File exports: CSV (coordinate schedule), DXF (AutoCAD, UTM metres), KML, GPX, GeoJSON.
 import { toUTM, fmtBearing, FT, offsetLatLon, outline } from './geo.js';
 import { letter, describe } from './features.js';
-import { nextTo, nextName, nextNo, sideLine } from './beside.js';
+import { nextTo, nextName, nextNo, sideLine, sideWords } from './beside.js';
 
 const xmlEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
 const csvCell = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
@@ -32,7 +32,7 @@ export function toCSV(survey, P, terrain) {
     }
   } else rows.push(['Area_m2', P.area.toFixed(2)], ['Area_acres', (P.area / 4046.8564224).toFixed(5)], ['Area_ha', (P.area / 10000).toFixed(5)], ['Perimeter_m', P.perimeter.toFixed(3)]);
   const beside = nextTo(survey);
-  if (beside.length) rows.push([], ['Side', 'Direction', 'Length_m', 'Next_to', 'Kind', 'Survey_or_plot_no'], ...beside.map(g => [g.name, g.dir, g.length.toFixed(3), nextName(g.e), g.e.kind, g.e.no]));
+  if (beside.length) rows.push([], ['Side', 'Direction', 'Length_m', 'Next_to', 'Kind', 'Survey_or_plot_no'], ...beside.map(g => [g.name, g.dir, g.length.toFixed(3), nextName(g.e), g.e.kind, g.e.no]), ...sideWords(survey).map(t => [t]));
   const objs = describe(survey);
   if (objs.length) {
     rows.push([], ['Object_no', 'Type', 'Name', 'Latitude', 'Longitude', 'Easting', 'Northing', 'Width_or_diameter_m', 'Depth_m', 'Length_m', 'Area_m2', 'Fall_m', 'To_boundary_m', 'Boundary_side', 'Position_from', 'Front_faces_deg', 'Steps', 'Trench_depth_m']);
@@ -72,8 +72,8 @@ export function toDXF(survey, P, terrain) {
   });
   P.curves.forEach(c => { const q = P.ringUtm.filter(u => c.sides.includes(u.side)), m = q[Math.floor(q.length / 2)];
     g(0, 'TEXT'); g(8, 'TEXT'); g(10, m.E.toFixed(3)); g(20, m.N.toFixed(3)); g(30, 0); g(40, (th * 0.7).toFixed(2)); g(1, `Curve ${c.name.replace('–', '-')}  ${c.arc.toFixed(2)}m`); });
-  nextTo(survey).forEach(x => { const q = sideLine(x.sides, survey.stations).map(p => toUTM(p.lat, p.lon, P.zone)), m = q[q.length >> 1], n = q[(q.length >> 1) - 1], L = Math.hypot(m.E - n.E, m.N - n.N) || 1, ccw = P.ringUtm.reduce((a, u, i, r) => { const v = r[(i + 1) % r.length]; return a + u.E * v.N - v.E * u.N; }, 0) > 0 ? 1 : -1, d = th * 3.5;
-    g(0, 'TEXT'); g(8, 'TEXT'); g(10, ((m.E + n.E) / 2 + (m.N - n.N) / L * ccw * d).toFixed(3)); g(20, ((m.N + n.N) / 2 - (m.E - n.E) / L * ccw * d).toFixed(3)); g(30, 0); g(40, (th * 0.8).toFixed(2)); g(1, [nextName(x.e), nextNo(x.e)].filter(Boolean).join(', ').replace(/[\r\n]+/g, ' ')); });
+  nextTo(survey).forEach(x => { const at = x.at && toUTM(x.at.lat, x.at.lon, P.zone), q = sideLine(x.sides, survey.stations).map(p => toUTM(p.lat, p.lon, P.zone)), m = q[q.length >> 1], n = q[(q.length >> 1) - 1], L = Math.hypot(m.E - n.E, m.N - n.N) || 1, ccw = P.ringUtm.reduce((a, u, i, r) => { const v = r[(i + 1) % r.length]; return a + u.E * v.N - v.E * u.N; }, 0) > 0 ? 1 : -1, d = th * 3.5;
+    g(0, 'TEXT'); g(8, 'TEXT'); g(10, (at ? at.E : (m.E + n.E) / 2 + (m.N - n.N) / L * ccw * d).toFixed(3)); g(20, (at ? at.N : (m.N + n.N) / 2 - (m.E - n.E) / L * ccw * d).toFixed(3)); g(30, 0); g(40, (th * 0.8).toFixed(2)); g(1, [nextName(x.e), nextNo(x.e)].filter(Boolean).join(', ').replace(/[\r\n]+/g, ' ')); });
   describe(survey).forEach((o, i) => {
     const layer = o.pts ? 'FEATURES' : o.t.cat === 'tree' ? 'TREES' : 'BUILDINGS', U = p => toUTM(p.lat, p.lon, P.zone), pts = o.ring || o.pts, c = U(o.c || o.pts[0]);
     if (pts) {

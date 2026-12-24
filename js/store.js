@@ -88,6 +88,7 @@ function cleanSurvey(s) {
   if (s.noTape && !(Array.isArray(s.noTape) && s.noTape.every(k => /^(\d+|d\d+-\d+)$/.test(k)))) delete s.noTape;
   const pt = p => p && num(p.lat) && num(p.lon);
   if (s.ground !== 'grass') delete s.ground;
+  if (s.besideAt) { const q = s.besideAt; s.besideAt = {}; if (typeof q === 'object') for (const [k, v] of Object.entries(q)) if (v && k.length < 41 && pt(v)) s.besideAt[k] = { lat: v.lat, lon: v.lon }; }
   if (s.beside) { const q = s.beside; s.beside = {}; if (typeof q === 'object') for (const [k, v] of Object.entries(q)) if (v && Object.hasOwn(NEXT_TO, v.kind) && k.length < 41) s.beside[k] = { kind: v.kind, name: String(v.name ?? '').slice(0, 80), no: String(v.no ?? '').slice(0, 40) }; }
   s.fence = cleanFence(s.fence, s.stations.length); if (!s.fence) delete s.fence;
   s.features = (Array.isArray(s.features) ? s.features : []).filter(f => f && /^\w{1,40}$/.test(f.id) && (Array.isArray(f.pts) ? f.pts.length > 1 && f.pts.every(pt) : pt(f)))

@@ -29,7 +29,7 @@ export function nextTo(survey, all = false) {
   const st = survey.stations, out = [];
   corners(st).forEach(c => { const e = survey.beside?.[c.a] || null, q = out.at(-1); if (q && e && JSON.stringify(q.e) === JSON.stringify(e)) { q.b = c.b; q.sides.push(...c.sides); } else out.push({ ...c, sides: [...c.sides], e }); });
   if (out.length > 1 && out[0].e && JSON.stringify(out[0].e) === JSON.stringify(out.at(-1).e)) { const l = out.pop(); out[0].a = l.a; out[0].sides.unshift(...l.sides); }
-  return out.filter(g => all || g.e).map(g => ({ ...g, name: g.a === g.b ? 'All sides' : `${g.a}–${g.b}`, length: lengthOf(sideLine(g.sides, st)), dir: g.a === g.b ? '' : wind(facing(g.sides, st)) }));
+  return out.filter(g => all || g.e).map(g => ({ ...g, at: g.e && survey.besideAt?.[g.a] || null, name: g.a === g.b ? 'All sides' : `${g.a}–${g.b}`, length: lengthOf(sideLine(g.sides, st)), dir: g.a === g.b ? '' : wind(facing(g.sides, st)) }));
 }
 // North, south, east and west as land papers state them, worked out from the sides
 export function fourSides(survey) {
@@ -38,6 +38,20 @@ export function fourSides(survey) {
   ['north', 'east', 'south', 'west'].forEach((k, i) => { let on = C.filter(c => far(c, i) <= 45); if (!on.length) on = C.filter(c => far(c, i) <= 65).sort((a, b) => far(a, i) - far(b, i)).slice(0, 1);      // a side facing south-east also closes the east
     on.forEach(({ e }) => { if (!e) return; const t = [nextName(e), nextNo(e)].filter(Boolean).join(', '); (out[k] ||= []).includes(t) || out[k].push(t); }); });
   return Object.fromEntries(Object.entries(out).map(([k, v]) => [k, v.join('; ')]));
+}
+
+// The same as sentences, by the compass: "North side of the property (A–B) belongs to Pandu, Sy. No. 14."
+export function sideWords(survey) {
+  const st = survey.stations, C = corners(st).map(c => ({ ...c, az: facing(c.sides, st), e: survey.beside?.[c.a] })), far = (c, i) => Math.abs((c.az - i * 90 + 540) % 360 - 180), p = survey.project || {};
+  const IS = { road: 'is a road', path: 'is a path', water: 'is a water channel', govt: 'is government land', forest: 'is forest', same: 'is other land of the same owner' };
+  const say = e => e.kind !== 'owner' ? IS[e.kind] + (e.name && e.name.toLowerCase() !== PLAIN[e.kind].toLowerCase() ? ` (${e.name})` : '') + (e.no ? `, ${nextNo(e)}` : '') : e.name ? `belongs to ${e.name.replace(/^land of /i, '')}${e.no ? `, ${nextNo(e)}` : ''}` : e.no ? `belongs to the owner of ${nextNo(e)}` : 'belongs to a neighbour';
+  return ['North', 'East', 'South', 'West'].map((k, i) => {
+    if (p[k.toLowerCase()]) return `${k} side of the property: ${p[k.toLowerCase()]}`;
+    let on = C.filter(c => far(c, i) <= 45); if (!on.length) on = C.filter(c => far(c, i) <= 65).sort((a, b) => far(a, i) - far(b, i)).slice(0, 1);
+    const by = []; on.filter(c => c.e).forEach(c => { const t = say(c.e), q = by.find(x => x.t === t), l = q?.n.at(-1); if (!q) by.push({ t, n: [[c.a, c.b]] }); else if (l[1] === c.a) l[1] = c.b; else if (q.n[0][0] === c.b) q.n[0][0] = c.a; else q.n.push([c.a, c.b]); });
+    if (!by.length) return ''; const names = x => x.n.map(v => v.join('–')).join(', ');
+    return by.length === 1 ? `${k} side of the property (${names(by[0])}) ${by[0].t}` : `${k} side of the property ${by.map((x, j) => `${j && x.t.startsWith('belongs to ') && by[j - 1].t.startsWith('belongs to ') ? x.t.slice(11) : x.t} (${names(x)})`).join(' and ')}`;
+  }).filter(Boolean);
 }
 
 // Small drawing of the plot with some sides marked, so it is clear which side is meant

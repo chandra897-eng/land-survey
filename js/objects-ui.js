@@ -2,7 +2,7 @@
 import * as G from './geo.js';
 import * as GPS from './gps.js';
 import * as F from './features.js';
-import { nextTo, nextName, nextNo, sideLine, plotSketch, askNeighbours } from './beside.js';
+import { nextTo, nextName, nextNo, sideLine, facing, plotSketch, askNeighbours } from './beside.js';
 import { CATS, TYPES, typeOf, drawSymbol, iconSVG, lettering } from './symbols.js';
 
 const esc0 = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -15,7 +15,7 @@ const BENDS = ['path', 'road', 'stream', 'trench'];                       // lin
 const metresPerPx = (lat, z) => 156543.03392804097 * Math.cos(lat * Math.PI / 180) / 2 ** z;
 
 // Draws every object of a survey into a Leaflet layer group. Reused by the result map.
-export function drawFeatures(map, group, survey, { selected, fmt, draggable = false, onPick, onMove, onVertex } = {}) {
+export function drawFeatures(map, group, survey, { selected, fmt, draggable = false, onPick, onMove, onVertex, onNext } = {}) {
   group.clearLayers();
   const z = map.getZoom(), marks = {};
   if (survey.ground === 'grass') L.polygon(G.outline(survey.stations).map(p => [p.lat, p.lon]), { stroke: false, fillOpacity: .62, className: 'grass-fill', interactive: false }).addTo(group);
@@ -27,10 +27,10 @@ export function drawFeatures(map, group, survey, { selected, fmt, draggable = fa
   const reach = (f, sel) => { if (!f.gaps || !(sel || z >= 20)) return; F.gapLines(f, survey.stations).forEach(g => { L.polyline([[g.from.lat, g.from.lon], [g.to.lat, g.to.lon]], { color: '#ff5cf4', weight: 2.5, dashArray: '6 4', interactive: false }).addTo(group);
     if (sel && fmt) { const m = F.middle([g.from, g.to]); L.marker([m.lat, m.lon], { interactive: false, zIndexOffset: 840, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="abc"><i class="reach">${fmt(g.d)}</i></div>` }) }).addTo(group); } }); };
   const tag = (p, f, dy) => { if (z >= 18) L.marker([p.lat, p.lon], { interactive: false, zIndexOffset: 300, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="obj-tag" style="top:${dy}px">${esc0(lettering(f))}</div>` }) }).addTo(group); };
-  if (z >= 17) nextTo(survey).forEach(g => {                                    // names of the neighbours, just outside the land
-    const l = sideLine(g.sides, survey.stations), half = F.lineLength(l) / 2, m = F.cut(l, half, half + .01)[0], c = survey.stations.reduce((a, p) => ({ lat: a.lat + p.lat / survey.stations.length, lon: a.lon + p.lon / survey.stations.length }), { lat: 0, lon: 0 });
-    let b = G.quickBearing(c, m) * Math.PI / 180, r = 26 * metresPerPx(m.lat, z), p = G.offsetLatLon(m.lat, m.lon, Math.sin(b) * r, Math.cos(b) * r);
-    L.marker([p.lat, p.lon], { interactive: false, zIndexOffset: 250, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="next-tag" style="transform:translate(${(-50 + Math.sin(b) * 48).toFixed(0)}%,${(-50 - Math.cos(b) * 40).toFixed(0)}%)">${esc0(nextName(g.e))}${g.e.no ? `<small>${esc0(nextNo(g.e))}</small>` : ''}</div>` }) }).addTo(group); });
+  if (z >= 17) nextTo(survey).forEach(g => {                                    // names of the neighbours, clear of the boundary or where they were dragged to
+    const l = sideLine(g.sides, survey.stations), half = F.lineLength(l) / 2, m = F.cut(l, half, half + .01)[0], b = facing(g.sides, survey.stations) * Math.PI / 180, r = 34 * metresPerPx(m.lat, z), p = g.at || G.offsetLatLon(m.lat, m.lon, Math.sin(b) * r, Math.cos(b) * r);
+    const k = L.marker([p.lat, p.lon], { interactive: !!onNext, draggable: !!onNext, bubblingMouseEvents: false, zIndexOffset: onNext ? 900 : 250, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="next-tag${onNext ? ' move' : ''}" style="transform:translate(${g.at ? '-50%,-50%' : `${(-50 + Math.sin(b) * 50).toFixed(0)}%,${(-50 - Math.cos(b) * 50).toFixed(0)}%`})">${esc0(nextName(g.e))}${g.e.no ? `<small>${esc0(nextNo(g.e))}</small>` : ''}</div>` }) }).addTo(group);
+    if (onNext) { k.on('click', () => onNext(g)); k.on('dragend', () => { const t = k.getElement().firstElementChild.getBoundingClientRect(), o = map.getContainer().getBoundingClientRect(), q = map.containerPointToLatLng([t.left + t.width / 2 - o.left, t.top + t.height / 2 - o.top]); onNext(g, { lat: q.lat, lon: q.lng }); }); } });
   [...(survey.features || [])].sort((a, b) => (LAYER[a.type] || 0) - (LAYER[b.type] || 0)).forEach(f => {
     const t = TYPES[f.type]; if (!t) return;
     const sel = f.id === selected, pick = onPick ? () => onPick(f.id) : null; reach(f, sel);
@@ -129,7 +129,7 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
     base.clearLayers();
     L.polygon(ringOf(), { color: '#ff3b3b', weight: 3, fillOpacity: .05, interactive: false }).addTo(base);
     st.forEach(p => L.marker([p.lat, p.lon], { interactive: false, icon: L.divIcon({ className: '', html: `<div class="stn-label">${esc(p.id)}</div>`, iconSize: null, iconAnchor: [9, 10] }) }).addTo(base));
-    warn(); drawFeatures(map, group, { ...s, stations: st }, { selected: sel, fmt: fmtLen, draggable: mode !== 'place', onPick: mode === 'place' ? null : id => select(id),
+    warn(); drawFeatures(map, group, { ...s, stations: st }, { selected: sel, fmt: fmtLen, draggable: mode !== 'place', onNext: mode === 'menu' ? nextMoved : null, onPick: mode === 'place' ? null : id => select(id),
       onMove: (id, c) => { const f = find(id), a = F.anchorFromCentre(f, c); delete f.tie; delete f.gaps; f.lat = a.lat; f.lon = a.lon; delete f.acc; f.src = 'map'; persist(); select(id); },
       onVertex: (id, i, p) => { const f = find(id); if (f.type === 'gate' && f.on) { const o = F.onBoundary(p, st), L = F.sideLength(o.a, st); f.on = { a: o.a, w: f.on.w, at: Math.max(0, Math.min(L - f.on.w, o.at - (i ? f.on.w : 0))) }; } else { if (!i) { delete f.from; delete f.meet; } delete f.gaps; f.pts[i] = p; if (f.tapes) F.applyTapes(f, f.tapes, st); if (!i && WAY(f)) F.joinLand(f, st, Math.max(.5, 14 * metresPerPx(p.lat, map.getZoom()))); } F.settle(s.features, st); persist(); select(id); } });
     if (draft?.pts?.length) {
@@ -151,11 +151,19 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
   }
 
   // ---- Sheet: menu ----
+  // The name of a neighbour: dragged to a new place, or tapped
+  async function nextMoved(g, to) {
+    s.besideAt = s.besideAt || {};
+    if (to) { if (F.isInside(to, st)) { redraw(); return toast('That is inside your land. Drop the name outside the boundary.', 3500); } s.besideAt[g.a] = to; persist(); redraw(); return toast('Name moved. The plan and the PDF use this place.'); }
+    const a = await modal(`<h3>${esc(nextName(g.e))}</h3><p>${esc([g.dir && `${g.dir} side`, g.name, nextNo(g.e)].filter(Boolean).join(' · '))}</p><p class="hint">To move the name, hold it on the map and drag it to where you want it.</p>`, [{ label: 'Close', value: '' }, ...(g.at ? [{ label: 'Automatic place', value: 'auto' }] : []), { label: 'Change details', value: 'edit', cls: 'primary' }]);
+    if (a === 'auto') { delete s.besideAt[g.a]; persist(); redraw(); } else if (a === 'edit') { await askNeighbours(s, st, { modal, save, fmtLen, from: g.a }); menu(); }
+  }
   function menu() {
     const spot = focusLL(); mode = 'menu'; sel = null; draft = null;
     const list = s.features;
     sheet().innerHTML = `<div class="sheet-head"><div><div class="step-k">After the boundary</div><div class="step-t">Add to the plan</div></div><button class="btn sm" id="oDone">Done</button></div>
       <div class="btn-grid tasks"><button class="btn" id="oNext">${iconSVG('stone', 30)}<span>Neighbours</span></button><button class="btn" id="oWay">${iconSVG('path', 30)}<span>Pathway</span></button><button class="btn" id="oTrench">${iconSVG('trench', 30)}<span>Water trench</span></button><button class="btn" id="oGate">${iconSVG('gate', 30)}<span>Gate</span></button></div>
+      ${nextTo({ ...s, stations: st }).length ? '<p class="hint" style="margin:0 0 10px">Drag a <b>neighbour’s name</b> on the map to place it where you want. Tap it to change it.</p>' : ''}
       <button class="btn primary big wide" id="oMark">Add a building</button>
       <p class="hint" style="margin:8px 0 12px">Say what it is, mark its corners <b>a, b, c, d</b>, then enter the tape length of each side. The capital letters A, B, C stay for the boundary. For trees, pick from below.</p>
       <div class="seg" role="tablist">${Object.entries(CATS).map(([k, n]) => `<button role="tab" aria-selected="${k === cat}" data-cat="${k}">${n}</button>`).join('')}</div>
@@ -253,7 +261,7 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
     s.features.push(f); persist(); centreOn(F.middle(f.pts), Math.max(19, map.getZoom())); select(f.id);
   }
   // ---- Neighbours: asked side by side, with a small drawing of the side ----
-  async function neighbours() { const ok = await askNeighbours(s, st, { modal, save, fmtLen }), n = nextTo({ ...s, stations: st }, true), left = n.filter(g => !g.e).length; menu(); toast(ok || !left ? left ? `Saved. ${left} side${left > 1 ? 's' : ''} not known yet.` : 'All sides have a neighbour' : 'Saved so far. Tap Neighbours to go on.', 3500); }
+  async function neighbours() { const ok = await askNeighbours(s, st, { modal, save, fmtLen }), n = nextTo({ ...s, stations: st }, true), left = n.filter(g => !g.e).length; menu(); toast(ok || !left ? left ? `Saved. ${left} side${left > 1 ? 's' : ''} not known yet.` : 'All sides have a neighbour. Drag a name on the map to move it.' : 'Saved so far. Tap Neighbours to go on.', 3500); }
 
   // ---- The way to the land: walk it, or mark it on the picture ----
   async function addWay(type = 'path') {

@@ -2,7 +2,7 @@
 import { offsetLatLon, AREA_UNITS, FT, fmtBearing, fmtAngle, fmtLatLonDMS, fmtNum, toUTM, quickDist, ACC_TO_SIGMA, SIGMA_TO_R95, dms, outline } from './geo.js';
 import { letter, describe, isInside } from './features.js';
 import { LINE_W, drawSymbol, iconSVG, lineSVG, areaSVG, groundSVG, lettering } from './symbols.js';
-import { nextTo, nextName, nextNo, sideLine, fourSides } from './beside.js';
+import { nextTo, nextName, nextNo, sideLine, fourSides, sideWords } from './beside.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const SCALES = [100, 200, 250, 500, 1000, 1250, 1500, 2000, 2500, 5000, 10000, 20000, 25000, 50000, 100000];
@@ -181,6 +181,11 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
   // The length of a side slides along it, or goes inside, when a gate or road is in its way.
   const inWay = objs.filter(o => o.t.geom === 'line').flatMap(o => { const q = o.pts.map(xy), r = o.wide ? o.wide * k / 2 + .4 : o.side ? Math.max(1.2, o.length * k * .45) : 1.2, out = []; q.slice(1).forEach((b, i) => { const a = q[i], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / .8)); for (let j = 0; j <= n; j++) out.push([a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n, r]); }); return out; }).concat(reach);
   // Legend and scale bar stand in their usual corners, and move along the frame when the land, a path or a trench runs there.
+  // Names of neighbours that were placed by hand come first, everything else keeps clear of them
+  const nextRows = g => { const words = nextName(g.e).split(' '), rows = ['']; words.forEach(w => { if (rows.at(-1) && (rows.at(-1) + ' ' + w).length > 24) rows.push(w); else rows[rows.length - 1] = (rows.at(-1) + ' ' + w).trim(); }); if (g.e.no) rows.push(nextNo(g.e)); return { rows, w: Math.max(...rows.map(r => r.length)) * 2.3 * .57 + .6, h: rows.length * 2.3 * 1.2 + .4 }; }, byHand = new Map();
+  nextTo(survey).forEach(g => { if (!g.at) return; const p = xy(g.at), { w, h } = nextRows(g); if (detail && !(p[0] > draw.x && p[0] < draw.x + draw.w && p[1] > draw.y && p[1] < draw.y + draw.h)) return;
+    const put = (v, lo, hi) => Math.max(lo, Math.min(hi, v)); let x = put(p[0], draw.x + w / 2 + 1, draw.x + draw.w - w / 2 - 1), y = put(p[1], draw.y + h / 2 + 1, draw.y + draw.h - h / 2 - 1); if (x + w / 2 > draw.x + draw.w - 21 && y - h / 2 < draw.y + 31) x = draw.x + draw.w - 22 - w / 2;
+    const box = [x - w / 2, y - h / 2, x + w / 2, y + h / 2]; boxes.push(box); byHand.set(g.a, { x, y, box }); });
   const legH = 19 + (both ? 6 : 0) + (survey.ground === 'grass' ? 6 : 0), barM = niceStep(wE * 0.3, 1.5), barW = barM * k + 14, northBox = [draw.x + draw.w - 21, draw.y, draw.x + draw.w, draw.y + 31];
   const busy = [...inWay.map(p => [...p, 1]), ...pp.flatMap((b, i) => { const a = pp.at(i - 1), n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]))); return Array.from({ length: n }, (_, j) => [a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n, 3, 2]); })];
   const freeSpot = (w, h, x0, y0, shut) => {
@@ -194,12 +199,13 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
   };
   const legAt = freeSpot(44, legH, draw.x + draw.w - 46, draw.y + draw.h - 2 - legH, [northBox]), legBox = [legAt.x - 1, legAt.y - 1, legAt.x + 45, legAt.y + legH + 1];
   const barAt = freeSpot(barW, 12, draw.x + 3, draw.y + draw.h - 14, [northBox, legBox]), barBox = [barAt.x, barAt.y, barAt.x + barW, barAt.y + 12];
+  const letters = ps.map(p => { const dl = Math.hypot(p[0] - cx, p[1] - cy) || 1; return [p[0] + (p[0] - cx) / dl * 3.6, p[1] + (p[1] - cy) / dl * 3.6, 1]; });
   const spot = (a, b, L, nx, ny) => {
     const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L, half = L < 14 ? 3.6 : 6, best = { n: Infinity };
     for (const [side, e] of [[1, 0], [-1, 0], [-1, 2.5], [-1, 4.5]]) for (const t of [.5, .4, .6, .3, .7, .2, .8]) {
       if (t !== .5 && (t * L < half + 1 || (1 - t) * L < half + 1)) continue;
       const x = a[0] + ux * t * L, y = a[1] + uy * t * L, o = (L < 14 ? 1.6 : 2.95) + e, h = L < 14 ? 1 : 2.4;
-      const n = inWay.filter(p => Math.abs((p[0] - x) * ux + (p[1] - y) * uy) < half + p[2] && Math.abs((p[0] - x) * nx * side + (p[1] - y) * ny * side - o) < h + p[2]).length;
+      const n = inWay.concat(letters).filter(p => Math.abs((p[0] - x) * ux + (p[1] - y) * uy) < half + p[2] && Math.abs((p[0] - x) * nx * side + (p[1] - y) * ny * side - o) < h + p[2]).length;
       if (n < best.n) Object.assign(best, { n, x: x + nx * side * e, y: y + ny * side * e, side });
     }
     return best;
@@ -227,17 +233,16 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
   const over = (b, q) => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1], furn = [northBox, legBox, barBox];
   let nextTxt = '';
   nextTo(survey).forEach(g => {
-    const q = sideLine(g.sides, survey.stations).map(xy), seen = q.some(p => p[0] > draw.x && p[0] < draw.x + draw.w && p[1] > draw.y && p[1] < draw.y + draw.h); if (detail && !way && !seen) return;
-    const words = nextName(g.e).split(' '), rows = ['']; words.forEach(w => { if (rows.at(-1) && (rows.at(-1) + ' ' + w).length > 24) rows.push(w); else rows[rows.length - 1] = (rows.at(-1) + ' ' + w).trim(); }); if (g.e.no) rows.push(nextNo(g.e));
-    const fs = 2.3, w = Math.max(...rows.map(r => r.length)) * fs * .57 + .6, h = rows.length * fs * 1.2 + .4, run = [0]; q.forEach((p, i) => { if (i) run.push(run[i - 1] + Math.hypot(p[0] - q[i - 1][0], p[1] - q[i - 1][1])); });
-    const L = run.at(-1); let best = null;
-    for (const d of [2.2, 5, 7.5, 10, 13, 17, 22]) for (const t of [.5, .4, .6, .3, .7, .2, .8, .1, .9]) {
+    const q = sideLine(g.sides, survey.stations).map(xy), seen = q.some(p => p[0] > draw.x && p[0] < draw.x + draw.w && p[1] > draw.y && p[1] < draw.y + draw.h); const hand = byHand.get(g.a); if (detail && !way && !seen && !hand) return;
+    const fs = 2.3, { rows, w, h } = nextRows(g), run = [0]; q.forEach((p, i) => { if (i) run.push(run[i - 1] + Math.hypot(p[0] - q[i - 1][0], p[1] - q[i - 1][1])); });
+    const L = run.at(-1); let best = hand || null;
+    if (!hand) for (const d of [7, 9, 11, 14, 18, 23, 5, 3]) for (const t of [.5, .4, .6, .3, .7, .2, .8, .1, .9]) {
       const i = Math.max(1, run.findIndex(v => v >= t * L)), a = q[i - 1], b = q[i], l = run[i] - run[i - 1] || 1, u = (t * L - run[i - 1]) / l, s1 = cA > 0 ? 1 : -1, nx = (b[1] - a[1]) / l * s1, ny = -(b[0] - a[0]) / l * s1, o = d + Math.abs(nx) * w / 2 + Math.abs(ny) * h / 2;
       const x0 = a[0] + (b[0] - a[0]) * u + nx * o, y0 = a[1] + (b[1] - a[1]) * u + ny * o, x = Math.max(draw.x + w / 2 + 1, Math.min(draw.x + draw.w - w / 2 - 1, x0)), y = Math.max(draw.y + h / 2 + 1, Math.min(draw.y + draw.h - h / 2 - 1, y0)), box = [x - w / 2, y - h / 2, x + w / 2, y + h / 2];
-      const bad = boxes.concat(fixed, furn, inWay.map(p => [p[0] - p[2], p[1] - p[2], p[0] + p[2], p[1] + p[2]])).filter(z => over(box, z)).length * 10 + d + Math.abs(t - .5) * 6 + Math.hypot(x - x0, y - y0) * 3;
+      const bad = boxes.concat(fixed, furn, inWay.map(p => [p[0] - p[2], p[1] - p[2], p[0] + p[2], p[1] + p[2]])).filter(z => over(box, z)).length * 10 + Math.abs(d - 7) + Math.abs(t - .5) * 6 + Math.hypot(x - x0, y - y0) * 3;
       if (!best || bad < best.bad) best = { bad, x, y, box };
     }
-    boxes.push(best.box); nextTxt += rows.map((r, i) => `<text x="${best.x.toFixed(2)}" y="${(best.y - h / 2 + fs * (.75 + i * 1.2)).toFixed(2)}" font-size="${i === rows.length - 1 && g.e.no ? 2 : fs}">${esc(r)}</text>`).join('');
+    if (!hand) boxes.push(best.box); nextTxt += rows.map((r, i) => `<text x="${best.x.toFixed(2)}" y="${(best.y - h / 2 + fs * (.75 + i * 1.2)).toFixed(2)}" font-size="${i === rows.length - 1 && g.e.no ? 2 : fs}">${esc(r)}</text>`).join('');
   });
   if (nextTxt) s += `<g fill="#0b5c3b" font-weight="700" text-anchor="middle" dominant-baseline="central" stroke="#fff" stroke-width="0.6" stroke-linejoin="round" paint-order="stroke">${nextTxt}</g>`;
   const hits = (b, own) => b[0] < draw.x + 1 || b[2] > draw.x + draw.w - 1 || b[1] < draw.y + 1 || b[3] > draw.y + draw.h - 1 || furn.some(q => over(b, q)) || boxes.concat(fixed).some(q => q !== own && b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]);
@@ -518,7 +523,7 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
 
   let sec = 5; const beside = nextTo(survey);
   if (beside.length) h += `<div class="keep"><h3>${sec++}. Adjoining land</h3><table class="tbl"><thead><tr><th>Side</th><th>Direction</th><th>Length (m)</th><th>Length (ft)</th><th>Owner or use</th><th>Survey / plot no.</th></tr></thead><tbody>
-    ${nextTo(survey, true).map(g => `<tr><td class="c b">${esc(g.name)}</td><td>${g.dir}</td><td class="r">${fmtNum(g.length, 2)}</td><td class="r">${fmtNum(g.length / FT, 2)}</td><td><b>${g.e ? esc(nextName(g.e)) : 'Not stated'}</b></td><td>${g.e?.no ? esc(g.e.no) : '—'}</td></tr>`).join('')}</tbody></table></div>`;
+    ${nextTo(survey, true).map(g => `<tr><td class="c b">${esc(g.name)}</td><td>${g.dir}</td><td class="r">${fmtNum(g.length, 2)}</td><td class="r">${fmtNum(g.length / FT, 2)}</td><td><b>${g.e ? esc(nextName(g.e)) : 'Not stated'}</b></td><td>${g.e?.no ? esc(g.e.no) : '—'}</td></tr>`).join('')}</tbody></table>${sideWords(survey).length ? `<ul class="note" style="margin:6px 0 4px;padding-left:16px;font-size:9.5px;line-height:1.5;color:#111">${sideWords(survey).map(t => `<li>${esc(t)}${/[.]$/.test(t) ? '' : '.'}</li>`).join('')}</ul>` : ''}</div>`;
   if (work && Ad?.corrected_) {
     const R0 = Ad.Praw, d = P.area - R0.area;
     h += `<h3>${sec++}. Corrections and comparison</h3>

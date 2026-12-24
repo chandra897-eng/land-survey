@@ -143,6 +143,10 @@ the owner's name and the plot or survey number, or choose road, stream, governme
 sides, choose the corner it goes up to. The names are written on the plan beside each side, and in the PDF as **Adjoining land** and
 **Bounded by** (north, south, east, west). Tap a side under **Around the land** to change it.
 
+The app works out from the compass which side is which, and the report says it in words: "North side of the property (A–B) belongs to
+Pandu, Sy. No. 14." The names stand clear of the boundary line. To put one somewhere else, open **Add to the plan** and drag it on the
+map; the PDF uses the same place. Tap a name to change it or to put it back to its automatic place.
+
 ### Pathway to the land, with steps
 
 **Around the land → Add pathway.** The easiest way is to **walk it**: stand where the path meets the land, tap **Start walking**, and
