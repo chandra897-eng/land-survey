@@ -3,7 +3,7 @@ export const FENCE_DEFAULTS = {
   type: 'wire', height: 1.524, depth: 0.6096, spacing: 2.4384, lines: 3, wallLines: 0, extra: 5, roll: 200, perKg: 0, meshRoll: 15,
   stays: true, concrete: true, post: 0.1524, hole: 0.3048, block: 'b6', off: [], gates: [],
   // Weight of one roll (kg), unit the rolls are sold in, and prices in rupees. 0 = not entered.
-  rollKg: 0, meshKg: 0, rollUnit: 'm', wireBy: 'kg', meshBy: 'roll', wholeRolls: true,
+  rollKg: 0, meshKg: 0, rollUnit: 'm', wireUnit: 'ft', wireBy: 'kg', meshBy: 'roll', wholeRolls: true,
   pPost: 0, pStay: 0, pWire: 0, pMesh: 0, pBlock: 0, pCement: 0, pSand: 0, pStone: 0, pGate: 0, pLabour: 0, pOther: 0,
 };
 export const SOLD_BY = { kg: 'kg', roll: 'roll', m: 'metre', ft: 'foot' };

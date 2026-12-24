@@ -52,6 +52,7 @@ function cleanFence(f, n) {
   if (!Object.hasOwn(BLOCKS, o.block)) delete o.block;
   for (const k of ['wireBy', 'meshBy']) if (k in o && !['kg', 'roll', 'm', 'ft'].includes(o[k])) delete o[k];
   if (o.rollUnit !== 'ft') delete o.rollUnit;
+  if (o.wireUnit !== 'm') delete o.wireUnit;
   if ('spacing' in o && !(o.spacing >= .3) && o.spacing !== 0) delete o.spacing;
   for (const k of ['lines', 'wallLines']) if (k in o) o[k] = Math.min(20, Math.round(o[k]));
   const side = i => Number.isInteger(i) && i >= 0 && i < n;

@@ -5,6 +5,7 @@ import { fmtNum, FT } from './geo.js';
 const n0 = v => fmtNum(v, 0), n1 = v => fmtNum(v, 1), n2 = v => fmtNum(v, 2);
 const KIND = { wire: 'Barbed wire', mesh: 'Chain link', wall: 'Compound wall' };
 const cuft = v => `${n0(v / FT ** 3)} cu ft`, both = m => `${n0(m / FT)} ft`, sqft = v => `${n0(v / FT ** 2)} sq ft`;
+const wireLen = (o, m) => o.wireUnit === 'm' ? `${n0(m)} m` : both(m);      // wire and mesh, in the unit chosen on the screen
 const rollOf = (o, m) => o.rollUnit === 'ft' ? `${n0(m / FT)} ft` : `${n0(m)} m (${n0(m / FT)} ft)`;      // shops print the metres on a roll
 
 // Rows of the material list: [name, quantity, detail]
@@ -14,11 +15,11 @@ export function fenceRows(o, r, len) {
   if (r.posts) rows.push([wall ? 'Wall pillars' : 'Pillars', n0(r.posts), `${r.cornerPosts} at corners${r.gatePosts ? `, ${r.gatePosts} at gates` : ''}, ${n0(r.linePosts)} between. Widest gap ${len(r.widest)}`]);
   if (r.posts && !wall) rows.push(['Length of each pillar', len(r.postLength), `${len(o.height)} above ground, ${len(o.depth)} buried`]);
   if (r.stays) rows.push(['Support pillars', n0(r.stays), 'Slanting pillars that hold the corners and gates against the pull']);
-  if (o.type === 'mesh') rows.push(['Chain link mesh', both(r.meshLength), `${len(o.height)} high, ${sqft(r.meshArea)}. ${plus}${r.meshRolls ? `. ${r.meshRolls} roll${r.meshRolls > 1 ? 's' : ''} of ${rollOf(o, o.meshRoll)}` : ''}`]);
+  if (o.type === 'mesh') rows.push(['Chain link mesh', wireLen(o, r.meshLength), `${len(o.height)} high, ${sqft(r.meshArea)}. ${plus}${r.meshRolls ? `. ${r.meshRolls} roll${r.meshRolls > 1 ? 's' : ''} of ${rollOf(o, o.meshRoll)}` : ''}`]);
   if (r.lines) {
-    rows.push(['Wire for one line', both(r.run), '']);
-    rows.push([`Wire for ${r.lines} line${r.lines > 1 ? 's' : ''}`, both(r.wire), r.lineHeights.length ? `Lines at ${r.lineHeights.map(len).join(', ')} above ground` : 'On top of the wall']);
-    rows.push(['Wire to buy', both(r.wireBuy), `${plus}${r.rolls ? `. ${r.rolls} roll${r.rolls > 1 ? 's' : ''} of ${rollOf(o, o.roll)}` : ''}${r.kg ? `. About ${n0(r.kg)} kg` : ''}`]);
+    rows.push(['Wire for one line', wireLen(o, r.run), '']);
+    rows.push([`Wire for ${r.lines} line${r.lines > 1 ? 's' : ''}`, wireLen(o, r.wire), r.lineHeights.length ? `Lines at ${r.lineHeights.map(len).join(', ')} above ground` : 'On top of the wall']);
+    rows.push(['Wire to buy', wireLen(o, r.wireBuy), `${plus}${r.rolls ? `. ${r.rolls} roll${r.rolls > 1 ? 's' : ''} of ${rollOf(o, o.roll)}` : ''}${r.kg ? `. About ${n0(r.kg)} kg` : ''}`]);
   }
   if (wall) {
     rows.push(['Blocks or bricks', n0(r.blocks), `${BLOCKS[o.block].name}. ${sqft(r.wallArea)} of wall. ${plus}`]);
@@ -88,7 +89,7 @@ export function createFenceUI({ $, esc, toast, fmtLen, lenInputs, readLen, tapeU
       const r = fenceQuantities(P, o); save(s);
       $('fxErr').hidden = !r.errors.length; $('fxErr').textContent = r.errors.join(' ');
       $('fxOut').hidden = !r.run; if (!r.run) return;
-      const rows = fenceRows(o, r, len), main = o.type === 'wall' ? [['Blocks', n0(r.blocks)], ['Length', both(r.run)], ['Pillars', n0(r.posts)]] : [['Pillars', n0(r.posts + r.stays)], o.type === 'mesh' ? ['Mesh to buy', both(r.meshLength)] : ['Wire to buy', both(r.wireBuy)], ['Each pillar', len(r.postLength)]];
+      const rows = fenceRows(o, r, len), main = o.type === 'wall' ? [['Blocks', n0(r.blocks)], ['Length', both(r.run)], ['Pillars', n0(r.posts)]] : [['Pillars', n0(r.posts + r.stays)], o.type === 'mesh' ? ['Mesh to buy', wireLen(o, r.meshLength)] : ['Wire to buy', wireLen(o, r.wireBuy)], ['Each pillar', len(r.postLength)]];
       const c = fenceCost(o, r); if (c.total) main[2] = ['Rough cost', rupees(c.total)];
       $('fxCost').innerHTML = costTable(c, esc);
       $('fxMain').innerHTML = main.map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join('');
@@ -101,6 +102,7 @@ export function createFenceUI({ $, esc, toast, fmtLen, lenInputs, readLen, tapeU
       body.innerHTML = `
         <div class="seg three-way">${Object.entries(KIND).map(([k, t]) => `<button data-kind="${k}" aria-selected="${k === o.type}">${t}</button>`).join('')}</div>
         <div class="fence-main" id="fxMain"></div>
+        ${o.type === 'mesh' || o[L] ? `<div class="wire-unit"><span>Show ${o.type === 'mesh' ? 'mesh and wire' : 'wire'} in</span><div class="seg two-way">${[['ft', 'Feet'], ['m', 'Metres']].map(([k, t]) => `<button data-wu="${k}" aria-selected="${k === o.wireUnit}">${t}</button>`).join('')}</div></div>` : ''}
         <div class="card"><div id="fxBay"></div>
           <div class="grid2"><label>${wall ? 'Wall' : 'Pillar'} height above ground${lenInputs('fxH', o.height)}</label><label>${wall ? 'Wall below ground' : 'Pillar in the ground'}${lenInputs('fxD', o.depth)}</label>
           <label>Gap between pillars${lenInputs('fxS', o.spacing)}</label>
@@ -140,6 +142,7 @@ export function createFenceUI({ $, esc, toast, fmtLen, lenInputs, readLen, tapeU
       amount('[data-price]', 'price'); amount('[data-kg]', 'kg'); amount('[data-size]', 'size', v => o.rollUnit === 'ft' ? v * FT : v);
       body.querySelectorAll('[data-by]').forEach(b => b.onchange = () => { o[b.dataset.by] = b.value; result(); });
       body.querySelectorAll('[data-ru]').forEach(b => b.onchange = () => { o.rollUnit = b.value; draw(); });
+      body.querySelectorAll('[data-wu]').forEach(b => b.onclick = () => { o.wireUnit = b.dataset.wu; body.querySelectorAll('[data-wu]').forEach(x => x.setAttribute('aria-selected', x === b)); result(); });
       if ($('fxWhole')) $('fxWhole').onchange = e => { o.wholeRolls = e.target.checked; result(); };
       if ($('fxB')) $('fxB').onchange = e => { o.block = e.target.value; result(); };
       if ($('fxStay')) $('fxStay').onchange = e => { o.stays = e.target.checked; draw(); };

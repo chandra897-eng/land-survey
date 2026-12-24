@@ -114,7 +114,7 @@ marked on the plan. If a line is blocked, tap **Can't measure this**. When lengt
 Open a building in **Add to the plan** and tap **Distance to compound wall**. Two sides that meet at a corner fix its exact place.
 
 ### Fence cost
-The fence screen works in feet. Enter the price of a pillar, wire (by kg, roll, metre or foot, with the length and weight of a roll), cement, gates
+The fence screen works in feet; wire and mesh can be shown in feet or metres. Enter the price of a pillar, wire (by kg, roll, metre or foot, with the length and weight of a roll), cement, gates
 and labour to get a rough total. It is never printed on the survey.
 
 ### Grass
