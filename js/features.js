@@ -49,16 +49,16 @@ export const linePts = f => f.closed ? [...f.pts, f.pts[0]] : f.pts;
 export const lineLength = pts => pts.slice(1).reduce((a, p, i) => a + G.inverse(pts[i].lat, pts[i].lon, p.lat, p.lon).s, 0);
 
 const inside = (p, xy) => { let c = false; for (let i = 0, j = xy.length - 1; i < xy.length; j = i++) if ((xy[i].y > p.y) !== (xy[j].y > p.y) && p.x < (xy[j].x - xy[i].x) * (p.y - xy[i].y) / (xy[j].y - xy[i].y) + xy[i].x) c = !c; return c; };
-export function isInside(p, stations) { const pl = G.localPlane(stations); return inside(pl.project(p.lat, p.lon), stations.map(s => pl.project(s.lat, s.lon))); }
+export function isInside(p, stations) { const pl = G.localPlane(stations); return inside(pl.project(p.lat, p.lon), G.outline(stations).map(s => pl.project(s.lat, s.lon))); }
 
 // Shortest distance from an object to the boundary, and the side it is measured to.
 export function setback(f, stations) {
-  const pl = G.localPlane(stations), xy = stations.map(s => pl.project(s.lat, s.lon)), n = xy.length;
+  const pl = G.localPlane(stations), ring = G.outline(stations), xy = ring.map(s => pl.project(s.lat, s.lon)), n = xy.length;
   const pts = (typeOf(f).geom === 'rect' ? footprint(f, stations) : [centre(f, stations)]).map(p => pl.project(p.lat, p.lon));
   const seg = (p, a, b) => { const vx = b.x - a.x, vy = b.y - a.y, t = Math.max(0, Math.min(1, ((p.x - a.x) * vx + (p.y - a.y) * vy) / (vx * vx + vy * vy || 1))); return Math.hypot(p.x - a.x - t * vx, p.y - a.y - t * vy); };
   let best = { d: Infinity, side: '' };
   for (let i = 0; i < n; i++) {
-    const a = xy[i], b = xy[(i + 1) % n], name = `${stations[i].id}–${stations[(i + 1) % n].id}`;
+    const a = xy[i], b = xy[(i + 1) % n], k = ring[i].side, name = `${stations[k].id}–${stations[(k + 1) % stations.length].id}`;
     pts.forEach(p => { const d = seg(p, a, b); if (d < best.d) best = { d, side: name }; });
     if (pts.length > 1) pts.forEach((p, k) => { const d = seg(a, p, pts[(k + 1) % pts.length]); if (d < best.d) best = { d, side: name }; });
   }

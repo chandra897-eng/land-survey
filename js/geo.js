@@ -146,12 +146,63 @@ export const ACC_TO_SIGMA = 1 / 1.515;
 export const SIGMA_TO_R95 = 2.4477;
 
 // ---------- Full parcel computation ----------
+// ---------- Curved sides ----------
+// A station with curve: true is a peg on a bend, not a corner. The boundary runs through the pegs as circular arcs:
+// at each peg the bend is that of the circle through it and its two neighbours, blended from peg to peg. Pegs on a true
+// circle give that circle exactly. xy = plane points in order; returns the ring as drawn, each point with its side.
+export function curveRing(xy, curve) {
+  const n = xy.length, out = [], at = i => xy[(i + n) % n], bend = xy.map((b, i) => {
+    if (!curve[i]) return null;
+    const a = at(i - 1), c = at(i + 1), k = Math.hypot(b.x - a.x, b.y - a.y) * Math.hypot(c.x - b.x, c.y - b.y) * Math.hypot(c.x - a.x, c.y - a.y);
+    return k > 1e-9 ? 2 * ((b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x)) / k : 0;                  // + = turns left
+  });
+  const arc = (k, c, t) => {                                                                               // along the chord, to its left
+    const s = Math.max(-.87, Math.min(.87, k * c / 2)); if (Math.abs(s) < 1e-6) return [c * t, 0];
+    const f = Math.asin(s), r = c / 2 / s, h = f * (2 * t - 1); return [r * (Math.sin(h) + s), r * (Math.cos(f) - Math.cos(h))];
+  };
+  for (let i = 0; i < n; i++) {
+    const p = xy[i], q = at(i + 1), k0 = bend[i], k1 = bend[(i + 1) % n]; out.push({ x: p.x, y: p.y, side: i });
+    if (k0 == null && k1 == null) continue;
+    const dx = q.x - p.x, dy = q.y - p.y, c = Math.hypot(dx, dy), a = k0 ?? k1, b = k1 ?? k0;
+    if (c < 1e-6) continue;
+    const m = Math.max(4, Math.min(40, Math.ceil(2 * Math.asin(Math.min(.87, Math.max(Math.abs(a), Math.abs(b)) * c / 2)) / .0175)));     // a point about every degree
+    for (let j = 1; j < m; j++) {
+      const t = j / m, A = arc(a, c, t), B = arc(b, c, t), u = (A[0] * (1 - t) + B[0] * t) / c, v = (A[1] * (1 - t) + B[1] * t) / c;
+      out.push({ x: p.x + dx * u - dy * v, y: p.y + dy * u + dx * v, side: i });
+    }
+  }
+  return out;
+}
+export function unproject(plane, x, y, guess) {
+  let lat = guess.lat, lon = guess.lon;
+  for (let k = 0; k < 6; k++) { const p = plane.project(lat, lon), r = offsetLatLon(lat, lon, x - p.x, y - p.y); lat = r.lat; lon = r.lon; }
+  return { lat, lon };
+}
+// The boundary as drawn, in latitude and longitude: the corners themselves unless some sides are curved.
+export function outline(stations) {
+  if (stations.length < 3 || !stations.some(s => s.curve)) return stations.map((s, side) => ({ lat: s.lat, lon: s.lon, side }));
+  const pl = localPlane(stations);
+  return curveRing(stations.map(s => pl.project(s.lat, s.lon)), stations.map(s => !!s.curve)).map(p => ({ ...unproject(pl, p.x, p.y, stations[p.side]), side: p.side }));
+}
+// Every curved side as corner indices: from, pegs, to, and the straight pieces (sides) between them.
+export function curvesOf(stations) {
+  const n = stations.length, out = [];
+  stations.forEach((s, i) => {
+    if (s.curve || !stations[(i + 1) % n]?.curve) return;
+    const pegs = []; let j = (i + 1) % n; while (stations[j].curve) { pegs.push(j); j = (j + 1) % n; }
+    if (j === i && n - pegs.length > 1) return;
+    out.push({ from: i, pegs, to: j, sides: [i, ...pegs], name: `${s.id}–${stations[j].id}` });
+  });
+  return out;
+}
+
 export function computeParcel(stations, opts = {}) {
   const n = stations.length;
   if (n < 3) return null;
   const plane = localPlane(stations);
   const xy = stations.map(s => plane.project(s.lat, s.lon));
-  const signed = shoelace(xy);
+  const flags = stations.map(s => !!s.curve), curved = flags.some(Boolean), ring = curved ? curveRing(xy, flags) : xy.map((p, side) => ({ ...p, side }));
+  const signed = shoelace(ring);
   const area = Math.abs(signed);
   const ccw = signed > 0;
   const zone = utmZone(plane.lat0, plane.lon0);
@@ -163,8 +214,10 @@ export function computeParcel(stations, opts = {}) {
     const inv = inverse(a.lat, a.lon, b.lat, b.lon);
     const ua = toUTM(a.lat, a.lon, zone), ub = toUTM(b.lat, b.lon, zone);
     const gridBearing = norm360(Math.atan2(ub.E - ua.E, ub.N - ua.N) * R2D);
-    perimeter += inv.s;
-    lines.push({ from: a.id, to: b.id, length: inv.s, bearing: inv.az1, gridBearing,
+    let arc = null;                                            // length around the bend; `length` is always the straight line between the pegs
+    if (flags[i] || flags[(i + 1) % n]) { const r = ring.filter(p => p.side === i), e = xy[(i + 1) % n]; arc = 0; r.forEach((p, j) => { const q = r[j + 1] || e; arc += Math.hypot(q.x - p.x, q.y - p.y); }); }
+    perimeter += arc ?? inv.s;
+    lines.push({ arc, from: a.id, to: b.id, length: inv.s, bearing: inv.az1, gridBearing,
       gridLength: Math.hypot(ub.E - ua.E, ub.N - ua.N) });
   }
 
@@ -192,14 +245,22 @@ export function computeParcel(stations, opts = {}) {
   const alts = stations.map(s => s.alt).filter(v => v != null && isFinite(v));
   const meanAlt = alts.length ? alts.reduce((a, b) => a + b, 0) / alts.length : null;
   const centre = toUTM(plane.lat0, plane.lon0, zone);
+  const ringUtm = curved ? outline(stations).map(p => ({ ...toUTM(p.lat, p.lon, zone), side: p.side })) : utm.map((u, side) => ({ ...u, side }));
+  const curves = curvesOf(stations).map(c => {
+    const pts = ring.filter(p => c.sides.includes(p.side)), i0 = pts.findIndex(p => p.side === c.from), run = [...pts.slice(i0), ...pts.slice(0, i0), xy[c.to]];
+    const turn = c.pegs.map(j => { const a = xy[(j - 1 + n) % n], b = xy[j], d = xy[(j + 1) % n]; return 2 * ((b.x - a.x) * (d.y - a.y) - (b.y - a.y) * (d.x - a.x)) / (Math.hypot(b.x - a.x, b.y - a.y) * Math.hypot(d.x - b.x, d.y - b.y) * Math.hypot(d.x - a.x, d.y - a.y)); });
+    const one = turn.every(t => t > 0) || turn.every(t => t < 0), extra = shoelace(run) * (signed > 0 ? 1 : -1);
+    return { ...c, chord: Math.hypot(xy[c.to].x - xy[c.from].x, xy[c.to].y - xy[c.from].y), arc: c.sides.reduce((a, i) => a + lines[i].arc, 0),
+      radius: one ? turn.length / Math.abs(turn.reduce((a, b) => a + b, 0)) : null, extra, mid: run[Math.floor(run.length / 2)] };
+  });
 
   return {
-    area, perimeter, sigmaArea, ccw, lines, angles, xy, utm, zone,
+    ring, ringUtm, curves, area, perimeter, sigmaArea, ccw, lines, angles, xy, utm, zone,
     hemi: plane.lat0 < 0 ? 'S' : 'N', centroidXY: { x: cx, y: cy },
     centre: { lat: plane.lat0, lon: plane.lon0 },
     convergence: centre.convergence, scaleFactor: centre.scale,
     angleSum: angles.reduce((a, b) => a + b, 0), angleSumTheory: (n - 2) * 180,
-    selfIntersecting: isSelfIntersecting(xy), meanAlt,
+    selfIntersecting: isSelfIntersecting(ring), meanAlt,
   };
 }
 

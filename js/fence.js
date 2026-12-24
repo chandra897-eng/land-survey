@@ -14,7 +14,8 @@ export function fenceQuantities(P, opt) {
   const o = { ...FENCE_DEFAULTS, ...opt }, n = P.lines.length, ends = new Set(), gates = o.gates.filter(g => g.width > 0);
   const r = { sides: [], errors: [], gatePosts: 0, linePosts: 0, run: 0, gateWidth: 0, fenced: 0, widest: 0 };
   const posts = !(o.type === 'wall' && !(o.spacing > 0));
-  P.lines.forEach((l, i) => {
+  P.lines.forEach((q, i) => {
+    const l = { ...q, length: q.arc ?? q.length };                 // a curved side is fenced around the bend
     if (o.off.includes(i)) return;
     const g = gates.filter(x => x.side === i), gw = g.reduce((a, x) => a + x.width, 0), net = l.length - gw;
     if (net <= 0) { r.errors.push(`The gates on side ${l.from}–${l.to} are wider than the side.`); return; }

@@ -12,7 +12,7 @@ import * as A from './adjust.js';
 import { createObjectsUI, drawFeatures } from './objects-ui.js';
 import { iconSVG, typeOf } from './symbols.js';
 
-const APP_VERSION = '1.5.3';
+const APP_VERSION = '1.6.0';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let cfg = S.settings();
@@ -119,7 +119,7 @@ GPS.onFix(f => {
 
 function shapeThumb(stations) {
   if (!stations || stations.length < 3) return '<svg class="shape" viewBox="0 0 48 48"></svg>';
-  const pl = G.localPlane(stations), xy = stations.map(s => pl.project(s.lat, s.lon));
+  const pl = G.localPlane(stations), xy = G.outline(stations).map(s => pl.project(s.lat, s.lon));
   const xs = xy.map(p => p.x), ys = xy.map(p => p.y), w = Math.max(...xs) - Math.min(...xs), h = Math.max(...ys) - Math.min(...ys);
   const k = 36 / Math.max(w, h, 1), ox = (48 - w * k) / 2 - Math.min(...xs) * k, oy = (48 - h * k) / 2 + Math.max(...ys) * k;
   return `<svg class="shape" viewBox="0 0 48 48"><polygon points="${xy.map(p => `${(ox + p.x * k).toFixed(1)},${(oy - p.y * k).toFixed(1)}`).join(' ')}" fill="rgba(31,78,121,.18)" stroke="#1f4e79" stroke-width="1.6" stroke-linejoin="round"/></svg>`;
@@ -451,14 +451,26 @@ function onRunFix(f) {
 function drawStations() {
   const s = run.survey, st = s.stations;
   run.stnLayer.clearLayers();
-  st.forEach(p => L.marker([p.lat, p.lon], { icon: L.divIcon({ className: '', html: `<div class="stn-label">${esc(p.id)}</div>`, iconSize: null, iconAnchor: [9, 10] }) }).addTo(run.stnLayer));
-  run.poly.setLatLngs(st.map(p => [p.lat, p.lon]));
-  run.closing.setLatLngs(st.length >= 3 ? [[st[st.length - 1].lat, st[st.length - 1].lon], [st[0].lat, st[0].lon]] : []);
+  st.forEach(p => L.marker([p.lat, p.lon], { icon: L.divIcon({ className: '', html: `<div class="stn-label ${p.curve ? 'peg' : ''}">${esc(p.id)}</div>`, iconSize: null, iconAnchor: [9, 10] }) }).addTo(run.stnLayer));
+  const ring = G.outline(st), last = st.length - 1, ll = p => [p.lat, p.lon];
+  run.poly.setLatLngs(st.length >= 3 ? [...ring.filter(p => p.side < last), st[last]].map(ll) : st.map(ll));
+  run.closing.setLatLngs(st.length >= 3 ? [...ring.filter(p => p.side === last), st[0]].map(ll) : []);
   if (s.method === 'walk') {
     run.stnLayer.clearLayers();
     s.track.forEach((p, i) => { if (p[4]) L.circleMarker([p[0], p[1]], { radius: 6, color: '#fff', weight: 2, fillColor: '#ff3b3b', fillOpacity: 1 }).addTo(run.stnLayer); });
   }
 }
+
+// The next point: a corner (A, B, C…) or, inside a curve, a numbered point after the last corner (A1, A2…).
+function nextPoint(s) {
+  const st = s.stations, used = id => st.some(x => x.id === id); let k = st.filter(x => !x.curve).length;
+  if (!s.curving || !st.length) { while (used(stationLabel(k))) k++; return { id: stationLabel(k) }; }
+  let i = st.length - 1; while (i > 0 && st[i].curve) i--;
+  let j = st.length - i; while (used(st[i].id + j)) j++;
+  return { id: st[i].id + j, curve: true };
+}
+// The curve that ends at the last recorded point, as corner indices (null when the last side is straight).
+function openCurve(st) { const e = st.length - 1; let i = e - 1; while (i > 0 && st[i].curve) i--; return e >= 2 && st[e - 1].curve ? { from: i, last: e } : null; }
 
 function setActions(list) {
   const sig = list.map(a => a.id + a.label).join('|');
@@ -491,7 +503,7 @@ function updateGuide() {
   const acceptWeak = () => { run.accLimit = Math.max(cfg.maxAcc, Math.ceil(f.acc * 1.5)); run.goodStreak = 3; if (run.phase === 'warmup') run.phase = 'ready'; updateGuide(); };
   const weakTxt = weak ? `<br><b style="color:var(--warn,#b26a00)">Weak GPS (±${Math.round(f.acc)} m).</b> Keep still for the full time at each corner. Measure the sides with a tape so the lengths are right.` : '';
   const offTxt = weakTxt + (run.pendingOffset ? `<br><b>Offset:</b> corner is ${R.fmtDist(run.pendingOffset.dist, cfg.distUnit)} away at ${G.fmtBearing(run.pendingOffset.bearing)} from where you stand.` : '');
-  const nextId = stationLabel(st.length);
+  const np = nextPoint(s), nextId = np.id, word = np.curve ? 'curve point' : 'corner';
   $('recBox').hidden = !(run.phase === 'recording' || run.phase === 'closure-recording' || run.phase === 'walk-corner');
   const simNote = (txt) => sim ? `<br><span class="badge practice">Practice</span> ${txt}` : '';
   const pauseBtn = { id: 'pause', label: 'Pause', on: back };
@@ -531,15 +543,15 @@ function updateGuide() {
 
   if (ph === 'ready') {
     // Back near the first corner: offer to join the last corner to it, so A is not marked twice.
-    const dA = st.length >= 3 && usable && !sim?.moving ? G.quickDist(st[0], f) : 1e9, lim = Math.max(5, Math.min(12, f?.acc || 5));
+    const dA = st.length >= 3 && usable && !sim?.moving ? G.quickDist(st[0], f) : 1e9, ownCurve = np.curve && st.filter(x => !x.curve).length < 2, lim = Math.max(5, Math.min(12, f?.acc || 5));
     run.nearA = dA < (run.nearA ? lim * 1.5 : lim);
-    if (run.nearA) {
+    if (run.nearA && !ownCurve) {
       const z = st[st.length - 1].id, a = st[0].id;
       guide('All corners done?', `You are back near corner ${a}`,
-        `Finish joins <b>${z}</b> to <b>${a}</b> with a straight side. Don't mark ${a} again. You are <b>${dA.toFixed(1)} m</b> from ${a}.<br>Is there one more corner here, before ${a}? Then record ${nextId}.` + offTxt);
+        `Finish joins <b>${z}</b> to <b>${a}</b> with a ${st.at(-1).curve ? 'curve' : 'straight side'}. Don't mark ${a} again. You are <b>${dA.toFixed(1)} m</b> from ${a}.<br>Is there one more ${word} here, before ${a}? Then record ${nextId}.` + offTxt);
       return setActions([
         { id: 'join', label: `Finish: join ${z} to ${a}`, cls: 'ok big span', on: () => { run.pendingOffset = null; finishSurvey(); } },
-        { id: 'rec', label: `Record corner ${nextId}`, on: () => { if (!good) acceptWeak(); startRecording('station'); } },
+        { id: 'rec', label: `Record ${word} ${nextId}`, on: () => { if (!good) acceptWeak(); startRecording('station'); } },
         { id: 'now', label: `Mark ${nextId} now`, on: () => markNow() },
         { id: 'chk', label: `Check ${a} again`, on: () => { run.phase = 'closure-prompt'; run.pendingOffset = null; updateGuide(); } },
         { id: 'off', label: run.pendingOffset ? `Offset ${R.fmtDist(run.pendingOffset.dist, cfg.distUnit)} ✓` : 'Not on corner?', on: () => openOffset() },
@@ -548,18 +560,25 @@ function updateGuide() {
     if (!st.length) guide('Corner A', 'Stand exactly on the first corner',
       `Choose any corner of the boundary (a boundary stone or peg is ideal). Hold the phone directly above the mark and keep still, then tap <b>Record corner A</b>. Accuracy: <b>${accTxt}</b>.` +
       `<br>Can't stand on the corner (wall, tree, water)? Tap <b>Not on corner?</b>. Blue dot right on your spot? <b>Mark now</b> records instantly.` + offTxt + simNote('Simulated GPS is at corner A.'));
-    else {
+    else if (np.curve) {
+      const z = st[st.length - 1], d = f ? G.quickDist(z, f) : 0;
+      guide(`Curved side`, `Go to curve point ${nextId}`,
+        `Follow the bend and put a peg or stone <b>on the boundary</b>, about 3 to 5 m (10 to 15 ft) on, closer where it bends sharply. Stand on it and record. You are <b>${d.toFixed(1)} m</b> from ${z.id}. Accuracy: <b>${accTxt}</b>.` +
+        (z.curve ? '<br>Is the next point where the curve ends? Tap <b>Curve ends at the next corner</b>.' : '') + offTxt);
+    } else {
       const d = f ? G.quickDist(st[st.length - 1], f) : 0;
       guide(`Corner ${nextId}`, `Walk to corner ${nextId}`,
-        `Follow the boundary to the next point where it <b>changes direction</b> and stand on it.${s.tapeMode ? ` Tape the distance from ${st[st.length - 1].id} as you go.` : ''} You are <b>${d.toFixed(1)} m</b> from ${st[st.length - 1].id}. Accuracy: <b>${accTxt}</b>.` +
-        (st.length >= 3 ? `<br>All corners done? Tap <b>Finish</b>.` : '') + offTxt +
+        `Follow the boundary to ${st.at(-1).curve ? 'the point where the <b>curve ends</b>' : 'the next point where it <b>changes direction</b>'} and stand on it.${s.tapeMode ? ` Tape the distance from ${st[st.length - 1].id} as you go.` : ''} You are <b>${d.toFixed(1)} m</b> from ${st[st.length - 1].id}. Accuracy: <b>${accTxt}</b>.` +
+        (!st.at(-1).curve ? '<br>Is this side round? Tap <b>Curve starts</b>.' : '') + (st.length >= 3 ? `<br>All corners done? Tap <b>Finish</b>.` : '') + offTxt +
         simNote(sim && sim.moving ? `Walking to the next corner… ${sim.distanceToTarget().toFixed(0)} m to go.` : sim ? 'Arrived — tap Record.' : ''));
     }
     return setActions([
-      { id: 'rec', label: good ? `Record corner ${nextId}` : usable ? `Record ${nextId} (weak GPS ±${Math.round(f.acc)} m)` : 'Waiting for GPS…',
+      { id: 'rec', label: good ? `Record ${word} ${nextId}` : usable ? `Record ${nextId} (weak GPS ±${Math.round(f.acc)} m)` : 'Waiting for GPS…',
         cls: 'primary big span', disabled: !usable, on: () => { if (!good) acceptWeak(); startRecording('station'); } },
       { id: 'now', label: 'Mark now', disabled: !usable, on: () => markNow() },
       { id: 'off', label: run.pendingOffset ? `Offset ${R.fmtDist(run.pendingOffset.dist, cfg.distUnit)} ✓` : 'Not on corner?', on: () => openOffset() },
+      ...(np.curve ? [{ id: 'cend', cls: 'span', label: st.at(-1).curve ? 'Curve ends at the next corner' : 'Not a curve', on: () => { delete s.curving; S.saveSurvey(s); updateGuide(); } }]
+        : st.length ? [{ id: 'curve', cls: 'span', label: st.at(-1).curve ? 'Curve goes on: add another point' : `Curve starts at ${st.at(-1).id}`, on: () => { s.curving = true; S.saveSurvey(s); updateGuide(); } }] : []),
       ...(st.length >= 2 ? [tapeAction(st.length - 2)] : []),
       ...(st.length ? [{ id: 'undo', label: `Undo ${st[st.length - 1].id}`, on: undoStation }] : []),
       ...(st.length >= 3 ? [{ id: 'fin', label: 'Finish', cls: 'ok', on: () => { run.phase = 'closure-prompt'; run.pendingOffset = null; sim?.walkTo(0); updateGuide(); } }] : []),
@@ -568,7 +587,7 @@ function updateGuide() {
   }
   if (ph === 'recording' || ph === 'closure-recording') {
     const which = ph === 'closure-recording' ? `${st[0].id} (closure check)` : nextId;
-    guide(`Recording corner ${which}`, 'Keep still…', 'Hold the phone steady over the mark. Averaging GPS readings.');
+    guide(`Recording ${ph === 'closure-recording' ? 'corner' : word} ${which}`, 'Keep still…', 'Hold the phone steady over the mark. Averaging GPS readings.');
     return setActions([{ id: 'cancel', label: 'Cancel', cls: 'span', on: () => { run.recorder?.cancel(); run.phase = ph === 'closure-recording' ? 'closure-prompt' : 'ready'; updateGuide(); } }]);
   }
   if (ph === 'closure-prompt') {
@@ -631,9 +650,9 @@ function startRecording(kind) {
       run.recorder = null;
       if (navigator.vibrate) navigator.vibrate([60, 40, 60]);
       if (kind === 'station') {
-        const id = stationLabel(s.stations.length);
-        addStation({ id, ...res });
-        toast(`Corner ${id} saved · ±${res.acc.toFixed(1)} m · ${res.n} readings${res.weak ? ' (weak)' : ''}`);
+        const pt = nextPoint(s), id = pt.id;
+        addStation({ ...pt, ...res });
+        toast(`${pt.curve ? 'Curve point' : 'Corner'} ${id} saved · ±${res.acc.toFixed(1)} m · ${res.n} readings${res.weak ? ' (weak)' : ''}`);
         run.phase = 'ready'; sim?.next(); promptTape();
       } else if (kind === 'closure') {
         const A = s.stations[0], d = G.inverse(A.lat, A.lon, res.lat, res.lon).s;
@@ -666,12 +685,12 @@ async function markNow() {
   res.samples = pts.map(p => [+p.lat.toFixed(8), +p.lon.toFixed(8), p.acc, p.t]);
   res.instant = true;
   const last = s.stations.at(-1), gap = last && !run.pendingOffset ? G.inverse(last.lat, last.lon, res.lat, res.lon).s : 99;
-  if (gap < 1 && !await confirmBox(`Mark ${last.id} twice?`, `You are only ${R.fmtDist(gap, cfg.distUnit)} from corner ${last.id}. Mark another corner here?`, 'Mark it')) return;
+  if (gap < 1 && !await confirmBox(`Mark ${last.id} twice?`, `You are only ${R.fmtDist(gap, cfg.distUnit)} from ${last.id}. Mark another point here?`, 'Mark it')) return;
   if (!run || run.survey !== s) return;
-  const id = stationLabel(s.stations.length);
-  addStation({ id, ...res });
+  const pt = nextPoint(s), id = pt.id;
+  addStation({ ...pt, ...res });
   if (navigator.vibrate) navigator.vibrate(60);
-  toast(`Corner ${id} marked instantly · ±${res.acc.toFixed(1)} m · ${res.n} reading${res.n > 1 ? 's' : ''}`);
+  toast(`${pt.curve ? 'Curve point' : 'Corner'} ${id} marked instantly · ±${res.acc.toFixed(1)} m · ${res.n} reading${res.n > 1 ? 's' : ''}`);
   GPS.simulator()?.next();
   updateGuide(); promptTape();
 }
@@ -690,11 +709,26 @@ function tapeAction(i) {
   const s = run.survey, d = s.tapes?.[i];
   return { id: 'tape', cls: 'span', label: d ? `Tape ${sideName(s, i)}: ${R.fmtTape(d, cfg.tapeUnit)} ✓` : `Enter tape length ${sideName(s, i)}`, on: () => editTape(s, i) };
 }
-const promptTape = () => { const s = run.survey; if (s.tapeMode && s.stations.length >= 2) return editTape(s, s.stations.length - 2, 'Later'); };
-async function editTape(s, i, cancelLabel = 'Cancel') {
-  const a = s.stations[i], b = s.stations[(i + 1) % s.stations.length];
+// After each point: the length of the side just finished, then which way a finished curve bends. Lines across the plot come in the tape guide.
+async function promptTape() {
+  const r = run, s = r.survey, st = s.stations, n = st.length, c = openCurve(st);
+  if (s.tapeMode && n >= 2) await editTape(s, n - 2, 'Later');
+  if (run !== r || st.length !== n) return;
+  if (run === r && st.length === n && c && !st[c.last].curve) await askBend(s, c.from, st[c.last].id);
+}
+// Tape cannot tell a curve that bulges out from one that bulges in, so the person says which it is.
+async function askBend(s, from, toId) {
+  const v = await modal(`<h3>Which way does the curve ${esc(s.stations[from].id)}–${esc(toId)} bend?</h3><p>Think of a straight line from ${esc(s.stations[from].id)} to ${esc(toId)}. Is your land bigger or smaller than that line?</p>`,
+    [{ label: 'Outwards (land is bigger)', value: 'out', cls: 'primary' }, { label: 'Inwards (land is smaller)', value: 'in' }, { label: 'Both ways / not sure', value: 'no' }]);
+  if (!v) return;
+  if (v === 'no') delete s.stations[from].bend; else s.stations[from].bend = v;
+  S.saveSurvey(s); if (run && run.phase !== 'done') updateGuide();
+}
+const editTape = (s, i, cancelLabel) => tapePair(s, i, (i + 1) % s.stations.length, cancelLabel, i);
+async function tapePair(s, ia, ib, cancelLabel = 'Cancel', i = `d${Math.min(ia, ib)}-${Math.max(ia, ib)}`) {
+  const a = s.stations[ia], b = s.stations[ib], straight = a.curve || b.curve || typeof i === 'string';
   const pa = A.stationCorrected(a), pb = A.stationCorrected(b);
-  const d = await askTape({ title: `Tape length ${a.id} to ${b.id}`, value: s.tapes?.[i], gps: G.inverse(pa.lat, pa.lon, pb.lat, pb.lon).s, limit: A.sideLimit(a, b), cancelLabel });
+  const d = await askTape({ title: `${straight ? 'Straight line' : 'Tape length'} ${a.id} to ${b.id}`, straight, value: s.tapes?.[i], gps: G.inverse(pa.lat, pa.lon, pb.lat, pb.lon).s, limit: A.sideLimit(a, b), cancelLabel });
   if (d == null) return false;
   s.tapes = s.tapes || {};
   if (d === 0) delete s.tapes[i]; else s.tapes[i] = d;
@@ -711,7 +745,7 @@ function readTape(big, small, unit) {
   return x < 0 || y < 0 ? NaN : +(unit === 'ft' ? (x + y / 12) * G.FT : x).toFixed(4);
 }
 // Tape dialog. Resolves to metres, 0 = remove, null = not entered.
-async function askTape({ title, value, gps, limit, cancelLabel = 'Cancel' }) {
+async function askTape({ title, value, gps, limit, straight, source = 'GPS says', cancelLabel = 'Cancel' }) {
   let parts = 0, warned = null, result = null;
   const unit = () => cfg.tapeUnit;
   const fill = m => { const v = R.toFtIn(m || 0); $('tA').value = m ? (unit() === 'ft' ? v.ft : m.toFixed(2)) : ''; if ($('tB')) $('tB').value = m && unit() === 'ft' && v.inch ? v.inch : ''; };
@@ -720,7 +754,7 @@ async function askTape({ title, value, gps, limit, cancelLabel = 'Cancel' }) {
     $('tIn').innerHTML = `<label>${u === 'ft' ? 'Feet' : 'Metres'}<input id="tA" type="number" inputmode="decimal" step="any" min="0"></label>` +
       (u === 'ft' ? '<label>Inches<input id="tB" type="number" inputmode="decimal" step="any" min="0"></label>' : '');
     $('modalCard').querySelectorAll('[data-u]').forEach(b => b.classList.toggle('primary', b.dataset.u === u));
-    $('tGps').textContent = `GPS says about ${R.fmtTape(gps, u)}.`;
+    $('tGps').textContent = `${source} about ${R.fmtTape(gps, u)}.`;
     $('tSum').textContent = parts ? `Added so far: ${R.fmtTape(parts, u)}. Enter the next piece.` : '';
     fill(m);
   };
@@ -731,7 +765,7 @@ async function askTape({ title, value, gps, limit, cancelLabel = 'Cancel' }) {
     if (!(d >= 0) || !(tot > 0)) { say('Enter the measured length.'); return false; }
     if (Math.abs(tot - gps) > limit && warned !== tot) {
       warned = tot;
-      say(`You entered ${R.fmtTape(tot, unit())}, but GPS says about ${R.fmtTape(gps, unit())}. Check the tape and the number. If it is right, tap Save again.`);
+      say(`You entered ${R.fmtTape(tot, unit())}, but ${source === 'GPS says' ? source : 'the app expects'} about ${R.fmtTape(gps, unit())}. Check the tape and the number. If it is right, tap Save again.`);
       return false;
     }
     result = tot; return true;
@@ -741,7 +775,7 @@ async function askTape({ title, value, gps, limit, cancelLabel = 'Cancel' }) {
     <div class="grid2" id="tIn"></div>
     <p id="tSum" class="hint"></p>
     <button class="btn sm wide" type="button" id="tMore">+ Side longer than the tape? Add another piece</button>
-    <p class="hint"><span id="tGps"></span> Hold the tape tight and level.</p>
+    <p class="hint"><span id="tGps"></span> Hold the tape tight and level${straight ? ', <b>straight from point to point</b>, not around the bend' : ''}.</p>
     <div class="warnbox" id="tMsg" hidden></div>`,
     [{ label: cancelLabel, value: null }, ...(value ? [{ label: 'Remove', value: 0, cls: 'danger' }] : []), { label: 'Save', value: 'save', cls: 'primary', check }]);
   draw(value);
@@ -803,10 +837,11 @@ async function openOffset() {
 
 async function undoStation() {
   const s = run.survey, last = s.stations[s.stations.length - 1];
-  if (!await confirmBox(`Remove corner ${last.id}?`, 'The last recorded corner will be deleted so you can record it again.', 'Remove', 'danger')) return;
+  if (!await confirmBox(`Remove ${last.id}?`, 'The last recorded point will be deleted so you can record it again.', 'Remove', 'danger')) return;
   const n = s.stations.length;
-  if (s.tapes) { delete s.tapes[n - 1]; delete s.tapes[n - 2]; }
-  s.stations.pop(); S.saveSurvey(s); drawStations();
+  for (const k of Object.keys(s.tapes || {})) if (+k >= n - 2 || k.endsWith(`-${n - 1}`)) delete s.tapes[k];
+  s.stations.pop(); if (last.curve || s.stations.at(-1)?.curve) s.curving = true; else delete s.curving;
+  S.saveSurvey(s); drawStations();
   GPS.simulator()?.walkTo(s.stations.length);
   updateGuide();
 }
@@ -862,6 +897,13 @@ async function finishSurvey() {
     await editTape(s, s.stations.length - 1, 'Skip');
     if (!run || run.survey !== s) return;
   }
+  if (s.stations.at(-1).curve) {                                  // the last curve runs into the first corner
+    const c = G.curvesOf(s.stations).find(x => x.to === 0), n = s.stations.length;
+    if (c && c.from !== 0) {
+      if (!s.stations[c.from].bend) { await askBend(s, c.from, s.stations[0].id); if (!run || run.survey !== s) return; }
+    }
+  }
+  delete s.curving; A.tidyTapes(s);
   s.status = 'complete'; s.completed = Date.now();
   S.saveSurvey(s);
   endRun();
@@ -869,7 +911,7 @@ async function finishSurvey() {
 }
 
 // ---------------- RESULT ----------------
-let mapResult, dragMode = false;
+let mapResult, dragMode = false, guideOpen = false;
 // The corrected survey (same object shape as a survey, stations moved to their corrected positions).
 function correctedView(s) {
   const Ad = A.adjustSurvey(s);
@@ -894,6 +936,7 @@ function tallyBox(t, s) {
   if (t.ok) return `<div class="okbox" style="margin-top:0"><b>Tallied ✓</b> All sides match your tape and the boundary closes at ${esc(s.stations[0].id)}.</div>${rows}`;
   return `<div class="warnbox" style="margin-top:0"><b>Not tallied yet.</b>${t.missing.length ? `<br>Still to tape: <b>${list(t.missing)}</b>.` : ''}` +
     (t.flagged.length ? `<br>Measure again, tape and GPS differ a lot: ${t.flagged.map(x => `<b>${esc(x.line)}</b> (tape ${f(x.measured)}, GPS ${f(x.gps)})`).join(', ')}.` : '') +
+    (t.suspects?.length ? '<br>Some lengths do not agree. See the <b>tape guide</b> above for which to measure again.' : '') +
     (t.unfit.length ? `<br>These lengths cannot all be true together: <b>${list(t.unfit)}</b>.` : '') + `</div>${rows}`;
 }
 function renderResult(id, keepView = false) {
@@ -906,20 +949,23 @@ function renderResult(id, keepView = false) {
   setTimeout(() => mapResult.invalidateSize(), 50);
   if (mapResult._lg) mapResult._lg.remove();
   const lg = mapResult._lg = L.layerGroup().addTo(mapResult);
-  const ll = sc.stations.map(p => [p.lat, p.lon]);
-  if (corr) L.polygon(s.stations.map(p => [p.lat, p.lon]), { color: '#ffffff', weight: 2, dashArray: '6 6', fill: false, opacity: 0.9, interactive: false }).addTo(lg);
+  const ll = G.outline(sc.stations).map(p => [p.lat, p.lon]);
+  if (corr) L.polygon(G.outline(s.stations).map(p => [p.lat, p.lon]), { color: '#ffffff', weight: 2, dashArray: '6 6', fill: false, opacity: 0.9, interactive: false }).addTo(lg);
   L.polygon(ll, { color: '#ff3b3b', weight: 3, fillOpacity: 0.12, interactive: false }).addTo(lg);
   sc.stations.forEach((p, i) => {
     const mk = L.marker([p.lat, p.lon], { draggable: dragMode, autoPan: true,
-      icon: L.divIcon({ className: '', html: `<div class="stn-label ${dragMode ? 'drag' : ''}">${esc(p.id)}</div>`, iconSize: null, iconAnchor: [9, 10] }) }).addTo(lg);
+      icon: L.divIcon({ className: '', html: `<div class="stn-label ${dragMode ? 'drag' : ''} ${p.curve ? 'peg' : ''}">${esc(p.id)}</div>`, iconSize: null, iconAnchor: [9, 10] }) }).addTo(lg);
     if (dragMode) mk.on('dragend', e => {
       const q = e.target.getLatLng(); readForm();
       s.stations[i].manual = { lat: q.lat, lon: q.lng };
       S.saveSurvey(s); renderResult(id, true); toast(`Corner ${p.id} moved — corrected area updated`);
     });
     const q = sc.stations[(i + 1) % sc.stations.length];
-    if (sc.stations.length <= 40) L.marker([(p.lat + q.lat) / 2, (p.lon + q.lon) / 2], { icon: L.divIcon({ className: '', html: `<div class="len-label">${R.fmtDist(P.lines[i].length, cfg.distUnit)}</div>`, iconSize: null, iconAnchor: [24, 9] }), interactive: false }).addTo(lg);
+    if (sc.stations.length <= 40 && P.lines[i].arc == null) L.marker([(p.lat + q.lat) / 2, (p.lon + q.lon) / 2], { icon: L.divIcon({ className: '', html: `<div class="len-label">${R.fmtDist(P.lines[i].length, cfg.distUnit)}</div>`, iconSize: null, iconAnchor: [24, 9] }), interactive: false }).addTo(lg);
   });
+  const outl = P.curves.length ? G.outline(sc.stations) : [];
+  P.curves.forEach(c => { const q = c.sides.flatMap(i => outl.filter(p => p.side === i)), m = q[Math.floor(q.length / 2)];
+    L.marker([m.lat, m.lon], { icon: L.divIcon({ className: '', html: `<div class="len-label">⌒ ${R.fmtDist(c.arc, cfg.distUnit)}</div>`, iconSize: null, iconAnchor: [24, 26] }), interactive: false }).addTo(lg); });
   const fg = L.layerGroup().addTo(lg), drawF = () => drawFeatures(mapResult, fg, sc);
   if (mapResult._df) mapResult.off('zoomend', mapResult._df);
   mapResult._df = drawF; mapResult.on('zoomend', drawF);
@@ -951,6 +997,33 @@ function renderResult(id, keepView = false) {
     const v = d ? R.toFtIn(d) : null, f = (part, val, ph) => `<input class="tape" data-i="${k}" data-p="${part}" type="number" inputmode="decimal" step="any" min="0" value="${val}" placeholder="${ph}" aria-label="${ph}">`;
     return `<span class="tape-in">${tu === 'ft' ? f('a', v ? v.ft : '', 'ft') + f('b', v && v.inch ? v.inch : '', 'in') : f('a', d ? d.toFixed(2) : '', 'm')}</span>`;
   };
+  // Curved sides and the straight lines that fix their shape and the shape of the whole plot
+  const curveBox = P.curves.map(c => {
+    const from = s.stations[c.from];
+    return `<div class="curve-box"><b>Curved side ${esc(c.name)}</b>
+      <p class="hint">Around the bend <b>${R.fmtDist(c.arc, cfg.distUnit)}</b>, straight across <b>${R.fmtDist(c.chord, cfg.distUnit)}</b>${c.radius && c.radius < 1000 ? `, radius ${R.fmtDist(c.radius, cfg.distUnit)}` : ''}. The curve ${c.extra >= 0 ? 'adds' : 'takes away'} <b>${G.fmtNum(Math.abs(c.extra) / G.FT ** 2, 0)} sq ft</b>.</p>
+      ${c.from === c.to ? '' : `<div class="seg three" role="group" aria-label="Bend">${[['out', 'Bends out'], ['in', 'Bends in'], ['', 'Not sure']].map(([v, t]) => `<button type="button" aria-selected="${(from.bend || '') === v}" data-bend="${c.from}" data-v="${v}">${t}</button>`).join('')}</div>`}
+      </div>`; }).join('');
+  // The tape guide: which lengths to measure, in order, with the distance to expect
+  const about = m => tu === 'ft' ? `${Math.round(m / G.FT)} ft` : `${m.toFixed(1)} m`;
+  const plan = A.tapePlan(s, Ad), next = plan?.left[0], sus = Ad.tally?.suspects || [], nm = t => `${esc(s.stations[t.a].id)}–${esc(s.stations[t.b].id)}`;
+  const guideBox = !plan ? '' : `<h2 class="sec">Tape guide</h2><div class="card flat guide-card">
+      <div class="bar"><i style="width:${Math.round(plan.done / Math.max(1, plan.done + plan.left.length) * 100)}%"></i></div>
+      <p class="hint" style="margin:6px 0 10px"><b>${plan.done} of ${plan.done + plan.left.length}</b> lengths measured.${sus.length ? '' : ` Area known to <b>± ${R.fmtArea(P.sigmaArea * 1.96, 'sqft')}</b>`}${next && !sus.length ? `, about ± ${R.fmtArea(plan.after, 'sqft')} when all are done` : ''}${sus.length ? '' : '.'}</p>
+      ${sus.length ? `<div class="warnbox" style="margin-top:0"><b>These lengths do not agree with each other.</b> Measure ${sus.length > 1 ? 'one of these' : 'this one'} again:${sus.map(x => `<br><b>${esc(x.line)}</b>: you entered ${R.fmtTape(x.measured, tu)}, the others say about ${about(x.should)} <button class="btn sm" data-step="${x.key}" style="margin-top:6px">Measure again</button>`).join('')}</div>` : ''}
+      ${next ? `<div class="next-tape"><small>${next.side ? 'Next: along the boundary, straight from point to point' : next.check ? 'Next: check line, to catch a wrong reading' : 'Next: straight across the plot'}</small><b>${esc(s.stations[next.a].id)} → ${esc(s.stations[next.b].id)}</b><span>about ${about(next.length)}</span></div>
+      <div class="btn-grid"><button class="btn primary big span" data-step="${next.key}">Enter length ${nm(next)}</button><button class="btn" id="gMap">Show on the map</button><button class="btn" id="gNo">Can't measure this</button></div>`
+        : sus.length ? '' : `<div class="okbox" style="margin-top:0"><b>${plan.skipped ? 'Done, with some lines left out.' : 'Nothing is missing ✓'}</b> ${plan.done} lengths measured${Ad.tally?.ok ? ', and they all agree with each other' : ''}.</div>`}
+      <details ${guideOpen ? 'open' : ''} id="gList"><summary>All lengths in order</summary><div class="steps">${plan.steps.filter(t => !t.skipped).map((t, i) => `<button data-step="${t.key}" class="${t.measured ? 'done' : t === next ? 'now' : ''}"><i>${t.measured ? '✓' : i + 1}</i><b>${nm(t)}</b><span>${t.measured ? R.fmtTape(t.measured, tu) : `about ${about(t.length)}`}${t.check ? ' · check' : ''}</span></button>`).join('')}</div></details>
+      ${plan.skipped ? '<button class="btn sm" id="gBack" style="margin-top:8px">Bring back lines I could not measure</button>' : ''}
+    </div>`;
+  if (plan) plan.steps.filter(t => !t.side).forEach(t => {
+    const a = sc.stations[t.a], b = sc.stations[t.b], now = t === next;
+    L.polyline([[a.lat, a.lon], [b.lat, b.lon]], { color: now ? '#ffd400' : '#39e06f', weight: now ? 5 : 2, opacity: t.measured ? .9 : now ? 1 : .55, dashArray: t.measured || now ? null : '4 7', interactive: false }).addTo(lg);
+  });
+  if (next) { const a = sc.stations[next.a], b = sc.stations[next.b];
+    if (next.side) L.polyline([[a.lat, a.lon], [b.lat, b.lon]], { color: '#ffd400', weight: 5, interactive: false }).addTo(lg);
+    L.marker([(a.lat + b.lat) / 2, (a.lon + b.lon) / 2], { zIndexOffset: 900, interactive: false, icon: L.divIcon({ className: '', html: `<div class="len-label next">${nm(next)}: ${about(next.length)}</div>`, iconSize: null, iconAnchor: [44, 11] }) }).addTo(lg); }
   const corrRows = s.stations.map((x, i) => {
     const what = x.added ? 'Added after survey' : x.manual ? 'Placed on map' : x.offset?.dist > 0 ? `Offset ${R.fmtDist(x.offset.dist, cfg.distUnit)} @ ${Math.round(x.offset.bearing)}°` : x.instant ? 'Marked instantly' : '—';
     return `<tr><td><b>${esc(x.id)}</b></td><td>${what}</td><td class="r">${corr ? Ad.shifts[i].toFixed(2) + ' m' : '—'}</td><td class="r"><button class="btn sm" data-edit="${i}">Edit</button></td></tr>`;
@@ -965,6 +1038,8 @@ function renderResult(id, keepView = false) {
     </div>
     ${notes}
     <div class="btn-grid mt"><button class="btn primary big span" id="rReport">View survey report (PDF)</button></div>
+
+    ${guideBox}
 
     <h2 class="sec">Rooms, trees and slopes</h2>
     <div class="card flat add-card">
@@ -986,7 +1061,8 @@ function renderResult(id, keepView = false) {
       <table class="mini tapes"><thead><tr><th>Side</th><th class="r">GPS</th><th class="r">Tape ${tu === 'ft' ? '(ft, in)' : '(m)'}</th></tr></thead><tbody>
         ${Praw.lines.map((l, i) => `<tr class="${Ad.tally?.flagged.some(f => f.i === i) ? 'bad' : ''}"><td><b>${esc(l.from)}–${esc(l.to)}</b></td><td class="r">${R.fmtTape(l.length, tu)}</td><td class="r">${tapeIn(i, tapes[i])}</td></tr>`).join('')}
       </tbody></table>
-      <b class="mt" style="display:block;font-size:14px">Cross measurements (optional)</b>
+      ${curveBox}
+      <b class="mt" style="display:block;font-size:14px">Cross measurements</b>
       <p class="hint">Side lengths alone do not fix the angles between them. A tape across the plot, between two corners that are not neighbours, improves the area most.</p>
       <table class="mini tapes"><tbody>
         ${Object.entries(tapes).filter(([k]) => k.startsWith('d')).map(([k, d]) => { const [a, b] = k.slice(1).split('-').map(Number);
@@ -1003,7 +1079,7 @@ function renderResult(id, keepView = false) {
     <div class="card corr">
       <p class="hint" style="margin-top:0">The report shows both the measured and the corrected survey.</p>
       <b>1. Corners</b>
-      <p class="hint">Drag a corner onto a boundary mark on the satellite image. Tap <b>Edit</b> to enter an offset, add a corner you missed, or delete one.</p>
+      <p class="hint">Drag a corner onto a boundary mark on the satellite image. Tap <b>Edit</b> to enter an offset, add a corner you missed, make a side round, or delete a corner.</p>
       <button class="btn wide ${dragMode ? 'primary' : ''}" id="rDrag">${dragMode ? '✓ Done moving corners' : '✥ Drag corners on the map'}</button>
       <table class="mini" style="margin-top:10px"><thead><tr><th>Stn</th><th>Correction</th><th class="r">Moved</th><th></th></tr></thead><tbody>${corrRows}</tbody></table>
 
@@ -1020,7 +1096,7 @@ function renderResult(id, keepView = false) {
 
     <h2 class="sec">Boundary lines ${corr ? '(corrected)' : ''}</h2>
     <table class="mini"><thead><tr><th>Line</th><th>Bearing (grid)</th><th class="r">Length</th>${corr ? '<th class="r">GPS only</th>' : ''}</tr></thead><tbody>
-      ${P.lines.map((l, i) => `<tr><td><b>${esc(l.from)}–${esc(l.to)}</b></td><td>${G.fmtBearing(l.gridBearing)}</td><td class="r">${R.fmtDist(l.length, cfg.distUnit)}</td>${corr ? `<td class="r">${R.fmtDist(Praw.lines[i].length, cfg.distUnit)}</td>` : ''}</tr>`).join('')}
+      ${P.lines.map((l, i) => `<tr><td><b>${esc(l.from)}–${esc(l.to)}</b></td><td>${G.fmtBearing(l.gridBearing)}</td><td class="r">${R.fmtDist(l.length, cfg.distUnit)}${l.arc != null ? `<br><small>⌒ ${R.fmtDist(l.arc, cfg.distUnit)}</small>` : ''}</td>${corr ? `<td class="r">${R.fmtDist(Praw.lines[i].length, cfg.distUnit)}</td>` : ''}</tr>`).join('')}
     </tbody></table>
     <h2 class="sec">Stations ${corr ? '(corrected)' : ''}</h2>
     <table class="mini"><thead><tr><th>Stn</th><th>Latitude, longitude</th><th class="r">±95%</th><th class="r">Obs.</th></tr></thead><tbody>
@@ -1047,15 +1123,21 @@ function renderResult(id, keepView = false) {
     if (!readForm()) return;
     const i = +b.dataset.edit, st = s.stations[i], nx = s.stations[(i + 1) % s.stations.length];
     const act = await modal(`<h3>Corner ${esc(st.id)}</h3><p>Deleting or adding a corner also clears the tape length of the side it changes. Measure that side again.</p>`,
-      [{ label: `Add corner after ${st.id}`, value: 'add' }, { label: 'Enter offset', value: 'offset' }, { label: `Delete ${st.id}`, value: 'del', cls: 'danger' }, { label: 'Cancel', value: null }]);
+      [{ label: `Add ${P.lines[i].arc != null ? 'curve point' : 'corner'} after ${st.id}`, value: 'add' }, ...(P.lines[i].arc == null ? [{ label: `Make side ${st.id}–${nx.id} a curve`, value: 'bend' }] : []), { label: st.curve ? 'Make it a corner' : 'Make it a curve point', value: 'peg' }, { label: 'Enter offset', value: 'offset' }, { label: `Delete ${st.id}`, value: 'del', cls: 'danger' }, { label: 'Cancel', value: null }]);
     if (act === 'add') {
-      const k = A.insertStation(s, i); dragMode = true;
+      delete s.noTape; const k = A.insertStation(s, i); dragMode = true;
       S.saveSurvey(s); renderResult(id, true); toast(`Corner ${s.stations[k].id} added between ${st.id} and ${nx.id}. Drag it into place.`, 4500);
       $('mapResult').scrollIntoView({ behavior: 'smooth' });
+    } else if (act === 'bend') {
+      delete s.noTape; A.curveSide(s, i); S.saveSurvey(s); await askBend(s, i, nx.id); dragMode = true; renderResult(id, true);
+      toast(`3 points added between ${st.id} and ${nx.id}. Drag them onto the bend.`, 5000); $('mapResult').scrollIntoView({ behavior: 'smooth' });
+    } else if (act === 'peg') {
+      if (st.curve) delete st.curve; else { st.curve = true; delete st.bend; }
+      S.saveSurvey(s); renderResult(id, true); toast(st.curve ? `${st.id} is now a point on a curve` : `${st.id} is now a corner`);
     } else if (act === 'del') {
       if (s.stations.length <= 3) return toast('At least 3 corners are needed.');
       if (!await confirmBox(`Delete corner ${esc(st.id)}?`, 'Its GPS readings are removed from this survey. This cannot be undone.', 'Delete', 'danger')) return;
-      A.deleteStation(s, i); S.saveSurvey(s); renderResult(id, true); toast(`Corner ${st.id} deleted`);
+      delete s.noTape; A.deleteStation(s, i); S.saveSurvey(s); renderResult(id, true); toast(`Corner ${st.id} deleted`);
     } else if (act === 'offset') {
       const r = await askOffset(st.offset || {}, { compass: false, title: `Corner ${st.id}: offset from where GPS was recorded` });
       if (!r) return;
@@ -1085,6 +1167,19 @@ function renderResult(id, keepView = false) {
   };
   const apply = msg => { if (!readForm()) return; try { A.adjustSurvey(s); } catch (e) { return toast('Could not apply: ' + e.message); } S.saveSurvey(s); renderResult(id, true); if (msg) toast(msg); };
   $('resultBody').querySelectorAll('[data-apply]').forEach(b => b.onclick = () => apply('Area and tally updated'));
+  $('resultBody').querySelectorAll('[data-step]').forEach(b => b.onclick = async () => {
+    const t = plan.steps.find(x => x.key === b.dataset.step); if (!t || !readForm()) return;
+    const A0 = s.stations[t.a], B0 = s.stations[t.b];
+    const d = await askTape({ title: `${A0.id} to ${B0.id}`, straight: !t.side || A0.curve || B0.curve, value: s.tapes[t.key], source: 'Expected', gps: sus.find(x => x.key === t.key)?.should ?? t.length, limit: A.sideLimit(A0, B0) });
+    if (d == null) return;
+    if (d === 0) delete s.tapes[t.key]; else s.tapes[t.key] = d;
+    S.saveSurvey(s); renderResult(id, true);
+  });
+  if ($('gList')) $('gList').ontoggle = e => { guideOpen = e.target.open; };
+  if ($('gMap')) $('gMap').onclick = () => { mapResult.fitBounds(L.latLngBounds(ll), { padding: [24, 24] }); scrollTo({ top: 0, behavior: 'smooth' }); };
+  if ($('gNo')) $('gNo').onclick = () => { if (!readForm()) return; s.noTape = [...(s.noTape || []), next.key]; S.saveSurvey(s); renderResult(id, true); toast(next.side ? 'Left out. GPS is used for this side.' : 'Left out. The next best line is shown.'); };
+  if ($('gBack')) $('gBack').onclick = () => { if (!readForm()) return; delete s.noTape; S.saveSurvey(s); renderResult(id, true); };
+  $('resultBody').querySelectorAll('[data-bend]').forEach(b => b.onclick = () => { if (!readForm()) return; const x = s.stations[+b.dataset.bend]; if (b.dataset.v) x.bend = b.dataset.v; else delete x.bend; S.saveSurvey(s); renderResult(id, true); });
   $('resultBody').querySelectorAll('[data-tu]').forEach(b => b.onclick = () => { if (!readForm()) return; cfg.tapeUnit = b.dataset.tu; S.saveSettings(cfg); S.saveSurvey(s); renderResult(id, true); });
   if ($('rDadd')) $('rDadd').onclick = async () => {
     const a = +$('rDa').value, b = +$('rDb').value, n = s.stations.length;
@@ -1099,7 +1194,7 @@ function renderResult(id, keepView = false) {
   $('resultBody').querySelectorAll('[data-deldiag]').forEach(b => b.onclick = () => { if (!readForm()) return; delete s.tapes[b.dataset.deldiag]; S.saveSurvey(s); renderResult(id, true); });
   $('rReset').onclick = async () => {
     if (!await confirmBox('Reset corrections?', 'All offsets, map placements, the boundary offset and <b>all tape lengths</b> will be removed. The GPS measurements stay, and so do corners you added or deleted.', 'Reset', 'danger')) return;
-    s.stations.forEach(x => { if (!x.added) delete x.manual; delete x.offset; }); s.boundaryOffset = 0; s.tapes = {};
+    s.stations.forEach(x => { if (!x.added) delete x.manual; delete x.offset; delete x.bend; }); s.boundaryOffset = 0; s.tapes = {}; delete s.noTape;
     S.saveSurvey(s); renderResult(id, true);
   };
   $('rDel').onclick = async () => {

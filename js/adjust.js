@@ -59,10 +59,11 @@ function cholSolve(L, b) {
 // Gauss–Newton with step halving. Tape weights are tightened in stages (continuation) so that short sides and
 // weak GPS cannot throw the solution off before the shape has settled. Unknowns are station plane coordinates.
 // Observations: each station's (x, y) with its sigma; each taped side length with tapeSigma.
-export function leastSquares(xy0, sigmas, tapes) {
+// start: shape to begin from instead of the GPS one, refined without the settling stages.
+export function leastSquares(xy0, sigmas, tapes, start) {
   const n = xy0.length, m = 2 * n;
   const X = new Float64Array(m);
-  xy0.forEach((p, i) => { X[2 * i] = p.x; X[2 * i + 1] = p.y; });
+  (start || xy0).forEach((p, i) => { X[2 * i] = p.x; X[2 * i + 1] = p.y; });
   let L;
   const cost = (Y, relax) => {
     let c = 0;
@@ -70,7 +71,7 @@ export function leastSquares(xy0, sigmas, tapes) {
     tapes.forEach(({ a, b, d }) => { c += ((d - Math.hypot(Y[2 * a] - Y[2 * b], Y[2 * a + 1] - Y[2 * b + 1])) / (tapeSigma(d) * relax)) ** 2; });
     return c;
   };
-  for (const relax of tapes.length ? [100, 30, 10, 3, 1] : [1]) for (let iter = 0; iter < 60; iter++) {
+  for (const relax of tapes.length && !start ? [100, 30, 10, 3, 1] : [1]) for (let iter = 0; iter < 60; iter++) {
     const N = Array.from({ length: m }, () => new Float64Array(m));
     const u = new Float64Array(m);
     xy0.forEach((p, i) => {
@@ -98,7 +99,13 @@ export function leastSquares(xy0, sigmas, tapes) {
   return { xy, C };
 }
 
-function areaSigmaFromCov(xy, C) {
+function areaSigmaFromCov(xy, C, curve) {
+  if (curve.some(Boolean)) {                                       // curved sides: how the area reacts to each peg, by small steps
+    const n = xy.length, area = q => Math.abs(G.shoelace(G.curveRing(q, curve))), h = .01, g = new Float64Array(2 * n);
+    for (let t = 0; t < 2 * n; t++) { const at = d => area(xy.map((p, i) => i !== t >> 1 ? p : t % 2 ? { x: p.x, y: p.y + d } : { x: p.x + d, y: p.y })); g[t] = (at(h) - at(-h)) / (2 * h); }
+    let v = 0; for (let a = 0; a < 2 * n; a++) for (let b = 0; b < 2 * n; b++) v += g[a] * C[a][b] * g[b];
+    return Math.sqrt(Math.max(v, 0));
+  }
   const n = xy.length, s = G.shoelace(xy) > 0 ? 1 : -1, g = new Float64Array(2 * n);
   for (let i = 0; i < n; i++) {
     const p = xy[(i - 1 + n) % n], q = xy[(i + 1) % n];
@@ -109,21 +116,13 @@ function areaSigmaFromCov(xy, C) {
   return Math.sqrt(Math.max(v, 0));
 }
 
-function unproject(plane, x, y, guess) {
-  let lat = guess.lat, lon = guess.lon;
-  for (let k = 0; k < 6; k++) {
-    const p = plane.project(lat, lon);
-    const r = G.offsetLatLon(lat, lon, x - p.x, y - p.y); lat = r.lat; lon = r.lon;
-  }
-  return { lat, lon };
-}
-
 export function hasCorrections(s) {
-  return !!(s.boundaryOffset || Object.keys(s.tapes || {}).length || s.stations.some(x => x.manual || (x.offset && x.offset.dist > 0)));
+  return !!(s.boundaryOffset || Object.keys(s.tapes || {}).length || s.stations.some(x => x.bend || x.manual || (x.offset && x.offset.dist > 0)));
 }
 
 // Main entry: raw and corrected results for a survey.
-export function adjustSurvey(s) {
+const MISFIT = 14;                          // about 3.7 sigma for a single check
+export function adjustSurvey(s, probe = false) {
   const raw = s.stations;
   if (!raw || raw.length < 3) return null;
   const opts = parcelOpts(s);
@@ -144,10 +143,21 @@ export function adjustSurvey(s) {
     notes.push(`Boundary moved ${Math.abs(s.boundaryOffset).toFixed(2)} m ${s.boundaryOffset > 0 ? 'outward (surveyed inside the boundary)' : 'inward (surveyed outside the boundary)'}`);
   }
 
+  // The bend goes outwards or inwards as the surveyor saw it: a peg that GPS put on the wrong side of the straight line is mirrored.
+  const ccw = G.shoelace(xy) > 0; let turned = 0;
+  G.curvesOf(raw).forEach(c => {
+    const want = raw[c.from].bend; if (!want || c.from === c.to) return;
+    const a = xy[c.from], b = xy[c.to], dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1e-9, out = (ccw ? 1 : -1) * (want === 'in' ? -1 : 1);
+    c.pegs.forEach(j => { const d = (dy * (xy[j].x - a.x) - dx * (xy[j].y - a.y)) / L * out;          // + = on the side the surveyor saw
+      if (d < 0) { xy[j] = { x: xy[j].x - 2 * d * out * dy / L, y: xy[j].y + 2 * d * out * dx / L }; turned++; } });
+  });
+  if (turned) notes.push(`${turned} curve point${turned > 1 ? 's' : ''} moved to the side the curve bends to`);
+
   // Keys: "3" = side from station 3 to the next; "d0-2" = diagonal between stations 0 and 2.
   const nSt = raw.length;
   const tapeList = Object.entries(s.tapes || {}).map(([k, d]) => {
     const m = /^d(\d+)-(\d+)$/.exec(k);
+    if (m && +m[1] === 0 && +m[2] === nSt - 1 && !(s.tapes[nSt - 1] > 0)) return { key: k, a: nSt - 1, b: 0, d: +d, i: nSt - 1, diag: false };   // first to last corner is a side
     return m ? { key: k, a: +m[1], b: +m[2], d: +d, diag: true } : { key: k, a: +k, b: (+k + 1) % nSt, d: +d, i: +k, diag: false };
   }).filter(t => t.d > 0 && t.a < nSt && t.b < nSt && t.a !== t.b);
   // Tally: walk the taped lengths along the GPS directions; the gap back at the start is the misclosure.
@@ -166,7 +176,20 @@ export function adjustSurvey(s) {
   }
   let C = null;
   if (tapeList.length) {
-    const r = leastSquares(xy, sig, tapeList);
+    let r = leastSquares(xy, sig, tapeList);
+    // Tape lengths fit equally well with a peg folded in or out. Where the bend direction is known, folded pegs are turned back.
+    const bent = G.curvesOf(raw).filter(c => raw[c.from].bend && c.from !== c.to);
+    for (let round = 0; round < 12 && bent.length; round++) {
+      const q = r.xy.map(p => ({ ...p })); let bad = false;
+      for (const c of bent) for (const j of c.pegs) {
+        const a = q[(j - 1 + nSt) % nSt], b = q[(j + 1) % nSt], dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1e-9;
+        const d = (dy * (q[j].x - a.x) - dx * (q[j].y - a.y)) / L * (ccw ? 1 : -1) * (raw[c.from].bend === 'in' ? -1 : 1);
+        if (d >= -.02) continue;
+        const k = 2 * d * (ccw ? 1 : -1) * (raw[c.from].bend === 'in' ? -1 : 1) / L; q[j] = { x: q[j].x - k * dy, y: q[j].y + k * dx }; bad = true;
+      }
+      if (!bad) break;
+      r = leastSquares(xy, sig, tapeList, q);
+    }
     xy = r.xy; C = r.C;
     sig = xy.map((_, i) => Math.sqrt((C[2 * i][2 * i] + C[2 * i + 1][2 * i + 1]) / 2));
     const nd = tapeList.filter(t => t.diag).length, ns = tapeList.length - nd;
@@ -174,18 +197,31 @@ export function adjustSurvey(s) {
   }
 
   const corrected = raw.map((st, i) => {
-    const ll = unproject(plane, xy[i].x, xy[i].y, step1[i]);
+    const ll = G.unproject(plane, xy[i].x, xy[i].y, step1[i]);
     return { ...st, lat: ll.lat, lon: ll.lon, acc: sig[i] / G.ACC_TO_SIGMA, corrected: true };
   });
   const P = G.computeParcel(corrected, opts);
-  if (C) P.sigmaArea = areaSigmaFromCov(xy, C);
+  if (C) P.sigmaArea = areaSigmaFromCov(xy, C, raw.map(x => !!x.curve));
   const geod = (st, a, b) => G.inverse(st[a].lat, st[a].lon, st[b].lat, st[b].lon).s;
   const tapes = tapeList.map(t => ({ line: `${raw[t.a].id}–${raw[t.b].id}${t.diag ? ' (diagonal)' : ''}`, key: t.key, diag: t.diag, measured: t.d,
     gps: t.diag ? geod(raw, t.a, t.b) : Praw.lines[t.i].length, adjusted: t.diag ? geod(corrected, t.a, t.b) : P.lines[t.i].length }));
   if (tally) {
     // A length that cannot be fitted means the taped sides (or diagonals) contradict each other.
     tally.unfit = tapes.filter(t => Math.abs(t.adjusted - t.measured) > 3 * tapeSigma(t.measured)).map(t => t.line);
-    tally.ok = tally.complete && !tally.flagged.length && !tally.unfit.length;
+    // All lengths together: slips spread over many lengths, so the sum of the misfits is tested as well as each one.
+    const misfit = list => list.reduce((q, t) => q + ((t.adjusted - t.measured) / tapeSigma(t.measured)) ** 2, 0);
+    tally.suspects = [];
+    if ((tally.misfit = misfit(tapes)) > MISFIT && !probe) {
+      const tries = tapes.map(t => { const { [t.key]: _, ...rest } = s.tapes, R = adjustSurvey({ ...s, tapes: rest }, true), now = R.tapes.reduce((q, x) => q + ((x.adjusted - x.measured) / tapeSigma(x.measured)) ** 2, 0);
+        const i = [t.key].map(k => DIAG.exec(k)).map(q => q ? [+q[1], +q[2]] : [+t.key, (+t.key + 1) % nSt])[0]; return { line: t.line, key: t.key, now, should: geod(R.corrected, ...i), measured: t.measured }; });
+      const best = Math.min(...tries.map(t => t.now)), good = tries.filter(t => t.now < Math.max(4, best * 1.5)).map(t => ({ ...t, off: Math.abs(t.measured - t.should) }));
+      const gps = new Map(tapes.map(t => [t.key, Math.abs(t.measured - t.gps)]));
+      tally.suspects = good.sort((x, y) => gps.get(y.key) - gps.get(x.key)).slice(0, 4);
+    }
+    // Enough lines across the plot check each other, so a difference from GPS no longer means a wrong tape reading.
+    tally.proven = !tally.unfit.length && tally.misfit <= MISFIT && tally.complete && nSt > 3 && tapes.filter(t => t.diag).length >= nSt - 2;
+    if (tally.proven) tally.flagged = [];
+    tally.ok = tally.complete && !tally.flagged.length && !tally.unfit.length && tally.misfit <= MISFIT;
   }
   const shifts = raw.map((st, i) => G.inverse(st.lat, st.lon, corrected[i].lat, corrected[i].lon).s);
   return { raw, corrected, Praw, P, corrected_: true, tapes, tally, shifts, notes };
@@ -208,6 +244,56 @@ function rekey(tapes, n, side, idx) {
   return out;
 }
 
+// Which tape entry holds the length between two corners: a side, or a diagonal.
+export const pairKey = (a, b, n) => { const lo = Math.min(a, b), hi = Math.max(a, b); return hi - lo === 1 ? String(lo) : lo === 0 && hi === n - 1 ? String(hi) : `d${lo}-${hi}`; };
+export const tidyTapes = s => { s.tapes = rekey(s.tapes, s.stations.length, j => j, j => j); };
+// The tape guide. Given every side, which straight lines across the plot fix the area best? Each step takes the line that
+// lowers the area's uncertainty most (from the least-squares covariance), so long lines square across to a curve win over
+// lines that run along it. Lines leaving the plot, and lines the person could not measure (s.noTape), are left out.
+const SHOWS = .02;                         // enough for a slip of about 1 m (3 ft) to stand out
+export const PLAN_GOAL = .005;             // area known to 0.5% (95%) or better
+export function tapePlan(s, Ad = adjustSurvey(s)) {
+  const st = Ad.corrected, n = st.length, flags = st.map(x => !!x.curve);
+  if (s.method === 'walk' || n > 30) return null;
+  const pl = G.localPlane(st), xy = st.map(p => pl.project(p.lat, p.lon)), ring = G.curveRing(xy, flags), m = 2 * n, tapes = s.tapes || {};
+  const area = q => Math.abs(G.shoelace(G.curveRing(q, flags))), A0 = area(xy), g = new Float64Array(m), h = .01;
+  for (let t = 0; t < m; t++) { const at = d => area(xy.map((p, i) => i !== t >> 1 ? p : t % 2 ? { x: p.x, y: p.y + d } : { x: p.x + d, y: p.y })); g[t] = (at(h) - at(-h)) / (2 * h); }
+  let C = Array.from({ length: m }, (_, i) => { const r = new Float64Array(m); r[i] = stationCorrected(s.stations[i >> 1]).sigma ** 2; return r; });
+  const row = (a, b) => { const dx = xy[a].x - xy[b].x, dy = xy[a].y - xy[b].y, D = Math.hypot(dx, dy) || 1e-9; return { D, k: [2 * a, 2 * a + 1, 2 * b, 2 * b + 1], v: [dx / D, dy / D, -dx / D, -dy / D] }; };
+  const Cv = r => C.map(c => r.k.reduce((q, k, j) => q + c[k] * r.v[j], 0)), dot = (r, u) => r.k.reduce((q, k, j) => q + u[k] * r.v[j], 0);
+  const add = (a, b) => { const r = row(a, b), u = Cv(r), w = dot(r, u) + tapeSigma(r.D) ** 2; C = C.map((c, i) => c.map((v, j) => v - u[i] * u[j] / w)); };
+  const gain = (a, b) => { const r = row(a, b), u = Cv(r); return u.reduce((q, v, i) => q + v * g[i], 0) ** 2 / (dot(r, u) + tapeSigma(r.D) ** 2); };
+  const sigma = () => { let v = 0; for (let a = 0; a < m; a++) for (let b = 0; b < m; b++) v += g[a] * C[a][b] * g[b]; return Math.sqrt(Math.max(0, v)); };
+  const inside = p => { let c = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) if ((ring[i].y > p.y) !== (ring[j].y > p.y) && p.x < (ring[j].x - ring[i].x) * (p.y - ring[i].y) / (ring[j].y - ring[i].y) + ring[i].x) c = !c; return c; };
+  const line = (a, b, more) => ({ a, b, key: pairKey(a, b, n), length: Math.hypot(xy[a].x - xy[b].x, xy[a].y - xy[b].y), measured: tapes[pairKey(a, b, n)] || null, ...more });
+  const steps = xy.map((_, i) => line(i, (i + 1) % n, { side: true }));
+  const no = new Set(s.noTape || []); steps.forEach(t => { if (no.has(t.key) && !t.measured) t.skipped = true; else add(t.a, t.b); });
+  for (const [k, d] of Object.entries(tapes)) { const q = DIAG.exec(k); if (q && d > 0 && +q[2] < n) { add(+q[1], +q[2]); steps.push(line(+q[1], +q[2])); } }
+  const free = [];
+  for (let a = 0; a < n; a++) for (let b = a + 2; b < n; b++) {
+    const key = pairKey(a, b, n); if (!key.startsWith('d') || tapes[key] > 0 || no.has(key)) continue;
+    if ([.1, .3, .5, .7, .9].every(t => inside({ x: xy[a].x + (xy[b].x - xy[a].x) * t, y: xy[a].y + (xy[b].y - xy[a].y) * t }))) free.push([a, b]);
+  }
+  const take = more => {
+    let best = null; free.forEach((f, i) => { const v = gain(...f); if (!best || v > best.v) best = { v, i }; });
+    if (!best) return false; const [f] = free.splice(best.i, 1); add(...f); steps.push(line(...f, more)); return true;
+  };
+  // Enough lines to make the shape rigid where that is few, then more until the goal.
+  const cross = () => steps.length - n, rigid = Math.min(n - 3, 8);
+  while (n > 3 && (cross() < rigid || (cross() < n && 1.96 * sigma() / A0 > PLAN_GOAL)) && take()) ;
+  // Check lines: chosen so that a slip in any one length shows up. free share = how much of a slip the other lengths would reveal.
+  for (let c = 0; c < 3 && n > 3; c++) {
+    const all = steps.filter(t => !t.skipped).map(t => { const q = row(t.a, t.b), u = Cv(q), v = tapeSigma(q.D) ** 2; return { u, v, q: dot(q, u) }; });
+    if (all.every(t => 1 - t.q / t.v > SHOWS)) break;
+    let best = null;
+    free.forEach((f, i) => { const q = row(...f), w = dot(q, Cv(q)) + tapeSigma(q.D) ** 2, v = all.reduce((x, t) => x + Math.min(SHOWS * 2, 1 - (t.q - dot(q, t.u) ** 2 / w) / t.v), 0); if (!best || v > best.v) best = { v, i }; });
+    if (!best) break;
+    const [f] = free.splice(best.i, 1); add(...f); steps.push(line(...f, { check: true }));
+  }
+  const left = steps.filter(t => !t.measured && !t.skipped);
+  return { steps, left, skipped: no.size, done: steps.filter(t => t.measured).length, after: 1.96 * sigma(), now: 1.96 * Ad.P.sigmaArea, area: A0 };
+}
+
 // New corner halfway along side i (i → i+1); the user then drags it into place.
 export function insertStation(s, i) {
   const n = s.stations.length, a = s.stations[i], b = s.stations[(i + 1) % n];
@@ -215,7 +301,8 @@ export function insertStation(s, i) {
   const mid = (p, q) => ({ lat: (p.lat + q.lat) / 2, lon: (p.lon + q.lon) / 2 });
   const base = a.id.replace(/\d+$/, ''); let k = 1;
   while (s.stations.some(x => x.id === base + k)) k++;
-  s.stations.splice(i + 1, 0, { id: base + k, ...mid(a, b), acc: Math.max(a.acc, b.acc), n: 0, added: true, manual: mid(ca, cb) });
+  const onCurve = !!(a.curve || b.curve);
+  s.stations.splice(i + 1, 0, { ...(onCurve ? { curve: true } : {}), id: base + k, ...mid(a, b), acc: Math.max(a.acc, b.acc), n: 0, added: true, manual: mid(ca, cb) });
   s.tapes = rekey(s.tapes, n + 1, j => j === i ? null : j > i ? j + 1 : j, j => j > i ? j + 1 : j);
   return i + 1;
 }
@@ -224,4 +311,17 @@ export function deleteStation(s, i) {
   if (n <= 3) throw new Error('At least 3 corners are needed.');
   s.stations.splice(i, 1);
   s.tapes = rekey(s.tapes, n - 1, j => j === i || j === (i - 1 + n) % n ? null : j > i ? j - 1 : j, j => j === i ? null : j > i ? j - 1 : j);
+}
+
+// Turns the straight side i into a curve with `count` pegs spread along it. Its tape length stays, as the straight line between the ends.
+export function curveSide(s, i, count = 3) {
+  const d = s.tapes?.[i], a = s.stations[i], b = s.stations[(i + 1) % s.stations.length];
+  const Ad = adjustSurvey(s), A = Ad.corrected[i], B = Ad.corrected[(i + 1) % s.stations.length], n = s.stations.length + count;
+  const mix = (p, q, t) => ({ lat: p.lat + (q.lat - p.lat) * t, lon: p.lon + (q.lon - p.lon) * t });
+  const base = a.id.replace(/\d+$/, ''); let k = 1; const pegs = [];
+  for (let j = 1; j <= count; j++) { while (s.stations.some(x => x.id === base + k)) k++; pegs.push({ id: base + k++, curve: true, ...mix(a, b, j / (count + 1)), acc: Math.max(a.acc, b.acc), n: 0, added: true, manual: mix(A, B, j / (count + 1)) }); }
+  s.stations.splice(i + 1, 0, ...pegs);
+  const mv = j => j > i ? j + count : j;
+  s.tapes = rekey(s.tapes, n, j => j === i ? null : mv(j), mv);
+  if (d > 0) s.tapes[pairKey(i, (i + count + 1) % n, n)] = d;
 }

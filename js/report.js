@@ -1,5 +1,5 @@
 // Survey report: A4 boundary plan (SVG, drawn to scale on the UTM grid) + coordinate & line schedules.
-import { AREA_UNITS, FT, fmtBearing, fmtAngle, fmtLatLonDMS, fmtNum, toUTM, quickDist, ACC_TO_SIGMA, SIGMA_TO_R95, dms } from './geo.js';
+import { AREA_UNITS, FT, fmtBearing, fmtAngle, fmtLatLonDMS, fmtNum, toUTM, quickDist, ACC_TO_SIGMA, SIGMA_TO_R95, dms, outline } from './geo.js';
 import { describe, isInside } from './features.js';
 import { drawSymbol, iconSVG, lineSVG, areaSVG, groundSVG, lettering } from './symbols.js';
 
@@ -65,7 +65,7 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
   const strip = { y: 168, h: 15 };
   const tb = { y: 183, h: H - 183.5 };
 
-  const ext0 = detail || P.utm, E = ext0.map(u => u.E), N = ext0.map(u => u.N), id = detail ? 'D' : '';
+  const ext0 = detail || P.ringUtm, E = ext0.map(u => u.E), N = ext0.map(u => u.N), id = detail ? 'D' : '';
   const minE = Math.min(...E), maxE = Math.max(...E), minN = Math.min(...N), maxN = Math.max(...N);
   const cE = (minE + maxE) / 2, cN = (minN + maxN) / 2;
   const ext = Math.max(maxE - minE, (maxN - minN) * draw.w / draw.h, 1);
@@ -95,7 +95,7 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
   for (let e = Math.ceil(e0 / gStep) * gStep; e <= e1; e += gStep) s += `<line x1="${X(e)}" y1="${draw.y}" x2="${X(e)}" y2="${draw.y + draw.h}" stroke="#9fb3c8" stroke-width="0.12" stroke-dasharray="0.8 0.8"/>`;
   for (let n = Math.ceil(n0 / gStep) * gStep; n <= n1; n += gStep) s += `<line x1="${draw.x}" y1="${Y(n)}" x2="${draw.x + draw.w}" y2="${Y(n)}" stroke="#9fb3c8" stroke-width="0.12" stroke-dasharray="0.8 0.8"/>`;
 
-  if (survey.ground === 'grass') s += groundSVG(P.utm.map(u => [X(u.E), Y(u.N)]));
+  if (survey.ground === 'grass') s += groundSVG(P.ringUtm.map(u => [X(u.E), Y(u.N)]));
   // Contours
   if (terrain?.contours) {
     const ci = terrain.contours.interval, idx = ci * 5;
@@ -114,9 +114,9 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
   }
 
   // Parcel
-  const pp = P.utm.map(u => [X(u.E), Y(u.N)]);
+  const pp = P.ringUtm.map(u => [X(u.E), Y(u.N)]), ps = P.utm.map(u => [X(u.E), Y(u.N)]);      // boundary as drawn; corners and curve points
   if (both) {
-    const rp = Ad.raw.map(st => { const u = toUTM(st.lat, st.lon, P.zone); return [X(u.E), Y(u.N)]; });
+    const rp = outline(Ad.raw).map(st => { const u = toUTM(st.lat, st.lon, P.zone); return [X(u.E), Y(u.N)]; });
     s += `<polygon points="${rp.map(p => p.join(',')).join(' ')}" fill="none" stroke="#6b7785" stroke-width="0.3" stroke-dasharray="1.2 0.8"/>`;
   }
   s += `<polygon points="${pp.map(p => p.join(',')).join(' ')}" fill="${survey.ground === 'grass' ? 'none' : `url(#hatch${id})`}" stroke="#c00000" stroke-width="0.55" stroke-linejoin="round"/>`;
@@ -152,9 +152,9 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
   });
   // Names go where they cover nothing; in a dense grove only the number is written (see the schedule).
   const fixed = [], pad = (x, y, q) => fixed.push([x - q, y - q, x + q, y + q]);
+  ps.forEach(p => { const dl = Math.hypot(p[0] - cx, p[1] - cy) || 1; pad(p[0], p[1], 1); pad(p[0] + (p[0] - cx) / dl * 3.6, p[1] + (p[1] - cy) / dl * 3.6, 1.6); });
   pp.forEach((p, i) => {
-    const q = pp[(i + 1) % pp.length], L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, ux = (q[0] - p[0]) / L, uy = (q[1] - p[1]) / L, dl = Math.hypot(p[0] - cx, p[1] - cy) || 1;
-    pad(p[0], p[1], 1); pad(p[0] + (p[0] - cx) / dl * 3.6, p[1] + (p[1] - cy) / dl * 3.6, 1.6);
+    const q = pp[(i + 1) % pp.length], L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, ux = (q[0] - p[0]) / L, uy = (q[1] - p[1]) / L;
     for (let d = 0; d <= L; d += 1.2) pad(p[0] + ux * d, p[1] + uy * d, .5);
     const out = (p[0] + q[0]) / 2 - uy - cx, oy = (p[1] + q[1]) / 2 + ux - cy, sg = out ** 2 + oy ** 2 < ((p[0] + q[0]) / 2 - cx) ** 2 + ((p[1] + q[1]) / 2 - cy) ** 2 ? -1 : 1;
     if (L >= 7) for (let d = -Math.min(8, L / 2); d <= Math.min(8, L / 2); d += 1.2) for (const o of L < 14 ? [1.6] : [1.6, 4.3]) pad((p[0] + q[0]) / 2 + ux * d - uy * sg * o, (p[1] + q[1]) / 2 + uy * d + ux * sg * o, 1);
@@ -178,7 +178,8 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
 
   // Line annotations: grid bearing + ground distance, placed outside the parcel
   P.lines.forEach((ln, i) => {
-    const a = pp[i], b = pp[(i + 1) % pp.length];
+    if (ln.arc != null) return;                              // curves get one label of their own
+    const a = ps[i], b = ps[(i + 1) % ps.length];
     const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2, len = Math.hypot(b[0] - a[0], b[1] - a[1]);
     let ang = Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI;
     let nx = -(b[1] - a[1]) / len, ny = (b[0] - a[0]) / len;
@@ -193,10 +194,22 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
     s += `<text x="${t2[0]}" y="${t2[1]}" font-size="${fs}" font-weight="700" text-anchor="middle" dominant-baseline="middle" transform="rotate(${ang.toFixed(2)} ${t2[0]} ${t2[1]})" fill="#000" stroke="#fff" stroke-width="0.7" paint-order="stroke">${fmtDist(ln.length, cfg.distUnit)}</text>`;
   });
 
+  P.curves.forEach(c => {
+    const q = P.ringUtm.filter(u => c.sides.includes(u.side)).map(u => [X(u.E), Y(u.N)]), a = ps[c.from], b = ps[c.to]; if (c.arc * k < 7) return;
+    // on the inner side of the bend's middle, where no letters stand
+    let best = null; q.forEach((p, i) => { if (i < 2 || i > q.length - 3) return; const gap = Math.min(...ps.map(s => Math.hypot(s[0] - p[0], s[1] - p[1]))) - Math.abs(i / q.length - .5) * 3; if (!best || gap > best.gap) best = { gap, i }; });
+    if (!best) return; const p = q[best.i], u = q[best.i - 1], v = q[best.i + 1]; let ang = Math.atan2(v[1] - u[1], v[0] - u[0]) * 180 / Math.PI, l = Math.hypot(v[0] - u[0], v[1] - u[1]) || 1, nx = -(v[1] - u[1]) / l, ny = (v[0] - u[0]) / l;
+    if ((p[0] + nx - cx) ** 2 + (p[1] + ny - cy) ** 2 < (p[0] - cx) ** 2 + (p[1] - cy) ** 2) { nx = -nx; ny = -ny; }
+    if (ang > 90) ang -= 180; if (ang < -90) ang += 180;
+    const x = p[0] + nx * 6.2, y = p[1] + ny * 6.2;
+    s += `<text x="${x}" y="${y}" font-size="1.9" font-weight="700" text-anchor="middle" dominant-baseline="middle" transform="rotate(${ang.toFixed(2)} ${x} ${y})" stroke="#fff" stroke-width="0.7" paint-order="stroke">Curve ${esc(c.name)}: ${fmtDist(c.arc, cfg.distUnit)}</text>`;
+  });
+
   // Stations
-  pp.forEach((p, i) => {
+  ps.forEach((p, i) => {
     const st = survey.stations[i];
     let dx = p[0] - cx, dy = p[1] - cy; const dl = Math.hypot(dx, dy) || 1; dx /= dl; dy /= dl;
+    if (st.curve) { s += `<circle cx="${p[0]}" cy="${p[1]}" r="0.55" fill="#fff" stroke="#c00000" stroke-width="0.3"/><text x="${p[0] + dx * 2.6}" y="${p[1] + dy * 2.6}" font-size="1.8" font-weight="700" text-anchor="middle" dominant-baseline="middle" fill="#c00000" stroke="#fff" stroke-width="0.6" paint-order="stroke">${esc(st.id)}</text>`; return; }
     s += `<circle cx="${p[0]}" cy="${p[1]}" r="0.9" fill="#fff" stroke="#c00000" stroke-width="0.35"/><circle cx="${p[0]}" cy="${p[1]}" r="0.25" fill="#c00000"/>`;
     s += `<text x="${p[0] + dx * 3.6}" y="${p[1] + dy * 3.6}" font-size="2.9" font-weight="700" text-anchor="middle" dominant-baseline="middle" fill="#c00000" stroke="#fff" stroke-width="0.8" paint-order="stroke">${esc(st.id)}</text>`;
   });
@@ -326,7 +339,7 @@ function watermarkSVG(W, H) {
 
 // Where the plot is: the centre of its area, or its first corner when that centre falls outside (an L-shaped plot).
 export function plotLocation(stations) {
-  const o = stations[0], q = stations.map(p => [p.lon - o.lon, p.lat - o.lat]); let a = 0, x = 0, y = 0;
+  const o = stations[0], q = outline(stations).map(p => [p.lon - o.lon, p.lat - o.lat]); let a = 0, x = 0, y = 0;
   q.forEach(([x1, y1], i) => { const [x2, y2] = q[(i + 1) % q.length], c = x1 * y2 - x2 * y1; a += c; x += (x1 + x2) * c; y += (y1 + y2) * c; });
   const c = { lat: o.lat + y / (3 * a), lon: o.lon + x / (3 * a) }, mid = isInside(c, stations), p = mid ? c : o, text = `${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}`;
   return { lat: p.lat, lon: p.lon, at: mid ? 'centre of plot' : `corner ${o.id}`, text, dms: `${fmtLatLonDMS(p.lat, true)}, ${fmtLatLonDMS(p.lon, false)}`,
@@ -376,12 +389,15 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
   ${work ? `<p class="note">Elevations: ${dem ? 'from public digital elevation model (DEM) at each station' : '* GNSS-derived height (low accuracy, ±10 m or worse)'}. ±95% = horizontal position uncertainty at 95% confidence derived from device-reported accuracy.</p>` : dem ? '<p class="note">Elevations are from a public digital elevation model.</p>' : ''}`;
 
   h += `<div class="${P.lines.length <= 36 ? 'keep' : ''}"><h3>2. Boundary line schedule</h3>
-  <table class="tbl"><thead><tr><th>Line</th><th>Grid bearing (WCB)</th><th>True bearing</th><th>Ground distance (m)</th><th>Ground distance (ft)</th><th>Grid distance (m)</th>${taped ? '<th>Length by</th>' : ''}</tr></thead><tbody>`;
+  <table class="tbl"><thead><tr><th>Line</th><th>Grid bearing (WCB)</th><th>True bearing</th><th>Ground distance (m)</th><th>Ground distance (ft)</th><th>Grid distance (m)</th>${P.curves.length ? '<th>Along curve (m)</th>' : ''}${taped ? '<th>Length by</th>' : ''}</tr></thead><tbody>`;
   P.lines.forEach((l, i) => {
     h += `<tr><td class="c b">${esc(l.from)}–${esc(l.to)}</td><td class="c">${fmtBearing(l.gridBearing)}</td><td class="c">${fmtBearing(l.bearing)}</td>
-      <td class="r b">${fmtNum(l.length, 2)}</td><td class="r">${fmtNum(l.length / FT, 2)}</td><td class="r">${fmtNum(l.gridLength, 2)}</td>${taped ? `<td class="c">${survey.tapes[i] > 0 ? 'Tape' : 'GNSS'}</td>` : ''}</tr>`;
+      <td class="r b">${fmtNum(l.length, 2)}</td><td class="r">${fmtNum(l.length / FT, 2)}</td><td class="r">${fmtNum(l.gridLength, 2)}</td>${P.curves.length ? `<td class="r">${l.arc != null ? fmtNum(l.arc, 2) : '—'}</td>` : ''}${taped ? `<td class="c">${survey.tapes[i] > 0 ? 'Tape' : 'GNSS'}</td>` : ''}</tr>`;
   });
-  h += `</tbody><tfoot><tr><td colspan="3" class="r">Perimeter</td><td class="r b">${fmtNum(P.perimeter, 2)}</td><td class="r">${fmtNum(P.perimeter / FT, 2)}</td><td${taped ? ' colspan="2"' : ''}></td></tr></tfoot></table></div>`;
+  h += `</tbody><tfoot><tr><td colspan="3" class="r">Perimeter${P.curves.length ? ' (along the curves)' : ''}</td><td class="r b">${fmtNum(P.perimeter, 2)}</td><td class="r">${fmtNum(P.perimeter / FT, 2)}</td><td colspan="${1 + !!P.curves.length + !!taped}"></td></tr></tfoot></table></div>`;
+  if (P.curves.length) h += `<div class="keep"><table class="tbl" style="margin-top:8px"><thead><tr><th>Curved side</th><th>Points on the curve</th><th>Straight across (m)</th><th>Along curve (m)</th><th>Along curve (ft)</th><th>Radius (m)</th><th>Area beyond straight line (m²)</th></tr></thead><tbody>
+    ${P.curves.map(c => `<tr><td class="c b">${esc(c.name)}</td><td class="c">${c.pegs.map(j => esc(st[j].id)).join(', ')}</td><td class="r">${fmtNum(c.chord, 2)}</td><td class="r b">${fmtNum(c.arc, 2)}</td><td class="r">${fmtNum(c.arc / FT, 2)}</td><td class="r">${c.radius && c.radius < 2000 ? fmtNum(c.radius, 2) : '—'}</td><td class="r">${c.extra >= 0 ? '+' : '−'}${fmtNum(Math.abs(c.extra), 2)}</td></tr>`).join('')}
+    </tbody></table><p class="note">Curved sides are drawn as circular arcs through the points on the curve. Distances in the line schedule are straight, from point to point. The area is measured to the curve.</p></div>`;
 
   h += `<div class="two"><div><h3>3. Area statement</h3><table class="tbl"><tbody>`;
   ['sqm', 'ha', 'acre', 'sqft', 'sqyd', 'cent', 'gunta'].forEach(u => {
@@ -391,7 +407,7 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
 
   if (!work) h += `<div><h3>4. Survey particulars</h3><table class="tbl kv"><tbody>
     <tr><td>Method</td><td>${cap(methodText(survey))}</td></tr>
-    <tr><td>Boundary corners</td><td>${st.length}</td></tr>
+    <tr><td>Boundary corners</td><td>${st.filter(x => !x.curve).length}${P.curves.length ? `, and ${st.filter(x => x.curve).length} points on curves` : ''}</td></tr>
     ${taped ? `<tr><td>Sides measured by tape</td><td>${taped} of ${st.length}</td></tr>` : ''}
     <tr><td>Perimeter</td><td>${fmtNum(P.perimeter, 2)} m (${fmtNum(P.perimeter / FT, 2)} ft)</td></tr>
     <tr><td>Boundary figure</td><td>${P.selfIntersecting ? '⚠ boundary lines cross' : 'Closed, no crossing lines'}</td></tr>

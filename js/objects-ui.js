@@ -14,7 +14,7 @@ const metresPerPx = (lat, z) => 156543.03392804097 * Math.cos(lat * Math.PI / 18
 export function drawFeatures(map, group, survey, { selected, draggable = false, onPick, onMove, onVertex } = {}) {
   group.clearLayers();
   const z = map.getZoom(), marks = {};
-  if (survey.ground === 'grass') L.polygon(survey.stations.map(p => [p.lat, p.lon]), { stroke: false, fillOpacity: .62, className: 'grass-fill', interactive: false }).addTo(group);
+  if (survey.ground === 'grass') L.polygon(G.outline(survey.stations).map(p => [p.lat, p.lon]), { stroke: false, fillOpacity: .62, className: 'grass-fill', interactive: false }).addTo(group);
   const tag = (p, f, dy) => { if (z >= 18) L.marker([p.lat, p.lon], { interactive: false, zIndexOffset: 300, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="obj-tag" style="top:${dy}px">${esc0(lettering(f))}</div>` }) }).addTo(group); };
   (survey.features || []).forEach(f => {
     const t = TYPES[f.type]; if (!t) return;
@@ -63,7 +63,7 @@ export function drawFeatures(map, group, survey, { selected, draggable = false, 
 export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, stationsOf, fmtLen, unit, readTape, lenInputs }) {
   let map, group, base, me, live = null, s, st, mode, cat = 'build', sel = null, draft = null, onDone, off = null, rec = null, recent = [], ghostZoom;
   const sheet = () => $('objSheet');
-  const ringOf = () => st.map(p => [p.lat, p.lon]);
+  const ringOf = () => G.outline(st).map(p => [p.lat, p.lon]);
   const find = id => s.features.find(f => f.id === id);
   const persist = () => save(s);
 

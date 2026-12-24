@@ -210,6 +210,15 @@ body.dropping::after { content: 'Drop the survey file here'; position: fixed; in
 .seg { display: grid; grid-template-columns: repeat(4, auto); background: #e9eeed; border-radius: 14px; padding: 3px; }
 .seg button { border: 0; background: none; border-radius: 11px; min-height: 40px; padding: 4px 6px; font-size: 13.5px; font-weight: 600; color: var(--muted); line-height: 1.15; }
 .seg button[aria-selected=true] { background: #fff; color: var(--ink); box-shadow: 0 1px 4px rgba(15,31,46,.14); }
+.seg.three { grid-template-columns: repeat(3, 1fr); margin: 8px 0; }
+.bar { height: 8px; border-radius: 99px; background: #e3eae8; overflow: hidden; } .bar i { display: block; height: 100%; background: var(--navy2); }
+.next-tape { display: grid; gap: 2px; padding: 12px 14px; margin-bottom: 10px; border-radius: 16px; background: #fff7d1; } .next-tape small { color: #5c5324; font-size: 13px; } .next-tape b { font-size: 24px; } .next-tape span { font-size: 16px; font-weight: 600; }
+.guide-card summary { padding: 12px 0 4px; font-weight: 650; } .steps { display: grid; gap: 6px; margin-top: 6px; }
+.steps button { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 12px; border: 0; border-radius: 12px; background: #f1f5f4; text-align: left; } .steps span { margin-left: auto; font-variant-numeric: tabular-nums; }
+.steps i { display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: #d5dfdc; font-style: normal; font-size: 12.5px; font-weight: 700; } .steps .done i { background: var(--navy2); color: #fff; } .steps .now { background: #fff7d1; }
+.len-label.next { background: #ffd400; color: #13202c; font-weight: 700; }
+.curve-box { margin-top: 14px; padding: 12px; border-radius: 16px; background: #f1f5f4; } .curve-box .seg { background: #dfe7e5; }
+.stn-label.peg { font-size: 10.5px; opacity: .92; border-radius: 99px; }
 .obj-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 10px; }
 .obj-grid button { border: 0; background: none; border-radius: 16px; padding: 8px 2px; display: grid; justify-items: center; gap: 5px; font-size: 12.5px; font-weight: 600; line-height: 1.2; align-content: start; }
 .obj-grid button:active, .obj-grid button:hover { background: #edf1f0; }
@@ -294,3 +303,5 @@ ol.notes { font-size: 9px; line-height: 1.45; padding-left: 16px; margin: 4px 0;
   .report { padding: 0; background: #fff; display: block; }
   .report .a4 { zoom: 1; box-shadow: none; break-after: page; height: 296.5mm; } .report .a4:last-child { break-after: auto; }
 }
+
+.tbl td.c.b { white-space: nowrap; }

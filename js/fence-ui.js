@@ -49,11 +49,12 @@ function planSketch(P, o, r) {
   const xs = P.xy.map(p => p.x), ys = P.xy.map(p => p.y), a = Math.min(...xs), b = Math.max(...ys), k = Math.min(290 / (Math.max(...xs) - a), 190 / (b - Math.min(...ys))), left = (320 - (Math.max(...xs) - a) * k) / 2, dot = Math.max(.7, Math.min(2.1, (r.widest || 3) * k * .27)), at = p => [left + (p.x - a) * k, 15 + (b - p.y) * k], n = P.xy.length;
   const hgt = (b - Math.min(...ys)) * k + 30, dots = []; let v = '';
   P.xy.forEach((p, i) => {
-    const A = at(p), B = at(P.xy[(i + 1) % n]), sd = r.sides.find(x => x.i === i), f = t => [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t];
+    const A = at(p), B = at(P.xy[(i + 1) % n]), sd = r.sides.find(x => x.i === i), way = [...P.ring.filter(q => q.side === i).map(at), B],
+      f = t => { const u = Math.max(0, Math.min(1, t)) * (way.length - 1), m = Math.min(Math.floor(u), way.length - 2), w = u - m; return [way[m][0] + (way[m + 1][0] - way[m][0]) * w, way[m][1] + (way[m + 1][1] - way[m][1]) * w]; };
     if (!sd) { v += `<path d="M${A}L${B}" stroke="#b7c0c4" stroke-width="2" stroke-dasharray="4 4"/>`; return; }
     const L = sd.length, run = sd.net / sd.runs; let pos = 0;
     for (let j = 0; j < sd.runs; j++) {
-      v += `<path d="M${f(pos / L)}L${f((pos + run) / L)}" stroke="#2fbf8a" stroke-width="1"/>`;
+      v += `<path fill="none" d="M${Array.from({ length: P.lines[i].arc != null ? 13 : 2 }, (_, m, q = P.lines[i].arc != null ? 12 : 1) => f((pos + run * m / q) / L)).join('L')}" stroke="#2fbf8a" stroke-width="1"/>`;
       if (r.posts) for (let m = 0; m <= sd.bays; m++) dots.push([f((pos + run * m / sd.bays) / L), (j > 0 && m === 0) || (j < sd.runs - 1 && m === sd.bays)]);
       pos += run; if (sd.gates[j]) { v += `<path d="M${f(pos / L)}L${f((pos + sd.gates[j].width) / L)}" stroke="#e08a00" stroke-width="3"/>`; pos += sd.gates[j].width; }
     }
@@ -95,7 +96,7 @@ export function createFenceUI({ $, esc, toast, fmtLen, lenInputs, readLen, tapeU
         <div class="card">${o.gates.map((g, i) => `<div class="gate"><label>On side<select data-gs="${i}">${P.lines.map((l, j) => `<option value="${j}" ${j === g.side ? 'selected' : ''}>${esc(l.from)}–${esc(l.to)}</option>`).join('')}</select></label><label>Width${lenInputs('fxG' + i, g.width)}</label><button class="btn sm" data-gx="${i}" aria-label="Remove this gate">✕</button></div>`).join('')}
           <button class="btn wide" id="fxGate">Add a gate</button></div>
         <h2 class="sec">Sides to fence</h2>
-        <div class="card"><p class="hint" style="margin-top:0">Untick a side that already has a wall or fence.</p><div class="sides">${P.lines.map((l, i) => `<label class="check"><input type="checkbox" data-side="${i}" ${o.off.includes(i) ? '' : 'checked'}><span>${esc(l.from)}–${esc(l.to)}<small>${len(l.length)}</small></span></label>`).join('')}</div></div>
+        <div class="card"><p class="hint" style="margin-top:0">Untick a side that already has a wall or fence.</p><div class="sides">${P.lines.map((l, i) => `<label class="check"><input type="checkbox" data-side="${i}" ${o.off.includes(i) ? '' : 'checked'}><span>${esc(l.from)}–${esc(l.to)}<small>${len(l.arc ?? l.length)}</small></span></label>`).join('')}</div></div>
         <div class="warnbox" id="fxErr" hidden></div>
         <div id="fxOut"><h2 class="sec">What you need</h2>
           <div class="card"><div id="fxPlan"></div><p class="hint" style="margin:6px 0 0">Black dots are pillars. Gates are drawn in the middle of their side; moving one can change the count by a pillar or two.</p></div>
@@ -119,7 +120,7 @@ export function createFenceUI({ $, esc, toast, fmtLen, lenInputs, readLen, tapeU
       body.querySelectorAll('[data-side]').forEach(b => b.onchange = () => { const i = +b.dataset.side; o.off = o.off.filter(x => x !== i); if (!b.checked) o.off.push(i); result(); });
       body.querySelectorAll('[data-gs]').forEach(b => b.onchange = () => { o.gates[+b.dataset.gs].side = +b.value; result(); });
       body.querySelectorAll('[data-gx]').forEach(b => b.onclick = () => { o.gates.splice(+b.dataset.gx, 1); draw(); });
-      $('fxGate').onclick = () => { const i = P.lines.reduce((m, l, j) => o.off.includes(j) || l.length <= (P.lines[m]?.length ?? 0) ? m : j, -1); if (i < 0) return toast('Choose a side to fence first.'); o.gates.push({ side: i, width: 3.6576 }); draw(); };
+      $('fxGate').onclick = () => { const i = P.lines.reduce((m, l, j) => o.off.includes(j) || (l.arc ?? l.length) <= (P.lines[m] ? P.lines[m].arc ?? P.lines[m].length : 0) ? m : j, -1); if (i < 0) return toast('Choose a side to fence first.'); o.gates.push({ side: i, width: 3.6576 }); draw(); };
       const list = () => { const r = fenceQuantities(P, o); return { r, rows: fenceRows(o, r, len) }; };
       $('fxShare').onclick = () => shareText(`${KIND[o.type]} for ${s.project.name || 'the plot'}`, list().rows.map(([a, b, c]) => `${a}: ${b}${c ? ` (${c})` : ''}`).join('\n') + '\n' + LEAVES_OUT(o));
       $('fxPdf').onclick = () => { const { r, rows } = list();

@@ -95,6 +95,16 @@ the app offers **Finish: join** the last corner to A, so A is never marked twice
 The PDF shows the **location coordinates** of the plot on page 1 (its centre, or corner A when the centre falls outside the plot).
 Tapping them opens the place in Google Maps. Every corner's latitude and longitude is in the station coordinate schedule.
 
+### Curved sides
+Record the corner where the bend begins, tap **Curve starts at …**, then record points along the bend (A1, A2, A3…), tap
+**Curve ends at the next corner** and record that corner. Say whether the curve bends outwards or inwards. The app joins the points with
+circular arcs, and the area is measured to the curve. On a finished survey, use **Edit** on a corner to turn its next side into a curve.
+
+### Tape guide
+After the survey, the **Tape guide** says which length to measure next, about how long it is, and shows it on the map: first the sides
+(always straight from point to point), then the lines across the plot that fix the area best, then check lines. If a line is blocked, tap
+**Can't measure this** and the next best one is chosen. When lengths do not agree, it names the one to measure again.
+
 ### Grass
 
 Choose **Grass, lawn** and the app asks whether to cover the **full boundary** or **only a part**. Full boundary grass stays under

@@ -1,6 +1,6 @@
 // Terrain: elevation grid from Terrarium DEM tiles, contour generation, slope stats, 3D view.
 import { DEM_URL, lon2x, lat2y } from './offline.js';
-import { localPlane } from './geo.js';
+import { localPlane, outline } from './geo.js';
 
 const tileCache = new Map();
 const DEM_ZOOM = 14;
@@ -146,7 +146,7 @@ export async function analyse(stations) {
   const bbox = bboxAround(stations);
   const grid = await elevationGrid(bbox);
   const plane = localPlane(stations);
-  const poly = stations.map(s => plane.project(s.lat, s.lon));
+  const poly = outline(stations).map(s => plane.project(s.lat, s.lon));
   const inside = (x, y) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
     if ((poly[i].y > y) !== (poly[j].y > y) && x < (poly[j].x - poly[i].x) * (y - poly[i].y) / (poly[j].y - poly[i].y) + poly[i].x) c = !c; } return c; };
   let n = 0, sum = 0, mn = Infinity, mx = -Infinity, slopeSum = 0, slopeMax = 0;
@@ -179,8 +179,9 @@ export function render3D(canvas, terrain, stations, opts = {}) {
     pts.push({ x: p.x, y: p.y, z: grid.z[j * grid.nx + i] });
   }
   const boundary = [];
-  stations.forEach((s, k) => {
-    const t = stations[(k + 1) % stations.length];
+  const ring = outline(stations);
+  ring.forEach((s, k) => {
+    const t = ring[(k + 1) % ring.length];
     for (let u = 0; u <= 1; u += 0.05) {
       const lat = s.lat + (t.lat - s.lat) * u, lon = s.lon + (t.lon - s.lon) * u, p = plane.project(lat, lon);
       boundary.push({ x: p.x, y: p.y, z: grid.sample(lat, lon) });

@@ -59,8 +59,9 @@ function cleanFence(f, n) {
 function cleanSurvey(s) {
   if (!s || typeof s !== 'object' || !/^[\w-]{1,60}$/.test(s.id) || !Array.isArray(s.stations) || !s.stations.every(p => p && num(p.lat) && num(p.lon))) return null;
   s.project = s.project && typeof s.project === 'object' ? s.project : {};
-  s.stations.forEach(p => { p.id = String(p.id); if (!num(p.acc)) p.acc = 0; });
+  s.stations.forEach(p => { if (p.curve !== true) delete p.curve; if (p.bend !== 'in' && p.bend !== 'out') delete p.bend; p.id = String(p.id); if (!num(p.acc)) p.acc = 0; });
   s.track = Array.isArray(s.track) ? s.track : [];
+  if (s.noTape && !(Array.isArray(s.noTape) && s.noTape.every(k => /^(\d+|d\d+-\d+)$/.test(k)))) delete s.noTape;
   const pt = p => p && num(p.lat) && num(p.lon);
   if (s.ground !== 'grass') delete s.ground;
   s.fence = cleanFence(s.fence, s.stations.length); if (!s.fence) delete s.fence;
