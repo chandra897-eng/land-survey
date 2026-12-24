@@ -1,5 +1,6 @@
 // File exports: CSV (coordinate schedule), DXF (AutoCAD, UTM metres), KML, GPX, GeoJSON.
-import { toUTM, fmtBearing, FT } from './geo.js';
+import { toUTM, fmtBearing, FT, offsetLatLon } from './geo.js';
+import { describe } from './features.js';
 
 const xmlEsc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
 const csvCell = v => { const s = String(v ?? ''); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
@@ -28,6 +29,12 @@ export function toCSV(survey, P, terrain) {
       if (Ad.tally) rows.push(['Tape_total_m', Ad.tally.tapeSum.toFixed(3)], ...(Ad.tally.complete ? [['Gap_before_adjustment_m', Ad.tally.gap.toFixed(3)]] : []), ['Tallied', Ad.tally.ok ? 'yes' : 'no']);
     }
   } else rows.push(['Area_m2', P.area.toFixed(2)], ['Area_acres', (P.area / 4046.8564224).toFixed(5)], ['Area_ha', (P.area / 10000).toFixed(5)], ['Perimeter_m', P.perimeter.toFixed(3)]);
+  const objs = describe(survey);
+  if (objs.length) {
+    rows.push([], ['Object_no', 'Type', 'Name', 'Latitude', 'Longitude', 'Easting', 'Northing', 'Width_or_diameter_m', 'Depth_m', 'Length_m', 'Area_m2', 'Fall_m', 'To_boundary_m', 'Boundary_side', 'Position_from', 'Front_faces_deg']);
+    objs.forEach((o, i) => { const c = o.c || o.pts[0], u = toUTM(c.lat, c.lon, P.zone), n = (v, d = 3) => v == null ? '' : v.toFixed(d);
+      rows.push([i + 1, o.t.name, o.f.name || '', c.lat.toFixed(8), c.lon.toFixed(8), n(u.E), n(u.N), n(o.w), o.t.geom === 'rect' ? n(o.l) : '', n(o.length), n(o.area, 2), o.f.type === 'slope' ? n(o.f.fall) : '', n(o.set?.d), o.set?.side || '', o.pts ? 'map' : o.f.tie ? `tape ${o.f.tie.a} ${o.f.tie.da.toFixed(3)} / ${o.f.tie.b} ${o.f.tie.db.toFixed(3)}` : o.f.src || 'map', o.t.geom === 'rect' ? n(o.f.rot ?? 180, 1) : '']); });
+  }
   return { name: safeName(survey) + '.csv', type: 'text/csv', data: rows.map(r => r.map(csvCell).join(',')).join('\r\n') };
 }
 
@@ -36,8 +43,8 @@ export function toDXF(survey, P, terrain) {
   const out = [];
   const g = (code, val) => out.push(String(code), String(val));
   g(0, 'SECTION'); g(2, 'HEADER'); g(9, '$ACADVER'); g(1, 'AC1009'); g(0, 'ENDSEC');
-  g(0, 'SECTION'); g(2, 'TABLES'); g(0, 'TABLE'); g(2, 'LAYER'); g(70, 4);
-  [['BOUNDARY', 1], ['STATIONS', 1], ['TEXT', 7], ['CONTOURS', 30]].forEach(([n, c]) => { g(0, 'LAYER'); g(2, n); g(70, 0); g(62, c); g(6, 'CONTINUOUS'); });
+  g(0, 'SECTION'); g(2, 'TABLES'); g(0, 'TABLE'); g(2, 'LAYER'); g(70, 7);
+  [['BOUNDARY', 1], ['STATIONS', 1], ['TEXT', 7], ['CONTOURS', 30], ['BUILDINGS', 5], ['TREES', 3], ['FEATURES', 6]].forEach(([n, c]) => { g(0, 'LAYER'); g(2, n); g(70, 0); g(62, c); g(6, 'CONTINUOUS'); });
   g(0, 'ENDTAB'); g(0, 'ENDSEC');
   g(0, 'SECTION'); g(2, 'ENTITIES');
   const elev = i => terrain ? terrain.stationElev[i] : (survey.stations[i].alt ?? 0);
@@ -56,6 +63,16 @@ export function toDXF(survey, P, terrain) {
     g(40, (th * 0.7).toFixed(2)); g(50, ang.toFixed(3)); g(72, 1); g(11, ((a.E + b.E) / 2).toFixed(3)); g(21, ((a.N + b.N) / 2).toFixed(3)); g(31, 0);
     g(1, `${fmtBearing(l.gridBearing).replace(/[°′″]/g, m => ({ '°': '%%d', '′': "'", '″': '"' }[m]))}  ${l.length.toFixed(2)}m`);
   });
+  describe(survey).forEach((o, i) => {
+    const layer = o.pts ? 'FEATURES' : o.t.cat === 'tree' ? 'TREES' : 'BUILDINGS', U = p => toUTM(p.lat, p.lon, P.zone), pts = o.ring || o.pts, c = U(o.c || o.pts[0]);
+    if (pts) {
+      g(0, 'POLYLINE'); g(8, layer); g(66, 1); g(10, 0); g(20, 0); g(30, 0); g(70, o.t.geom === 'line' ? 0 : 1);
+      pts.map(U).forEach(u => { g(0, 'VERTEX'); g(8, layer); g(10, u.E.toFixed(4)); g(20, u.N.toFixed(4)); g(30, 0); });
+      g(0, 'SEQEND'); g(8, layer);
+    } else { g(0, 'CIRCLE'); g(8, layer); g(10, c.E.toFixed(4)); g(20, c.N.toFixed(4)); g(30, 0); g(40, (o.w / 2).toFixed(4)); }
+    g(0, 'TEXT'); g(8, layer); g(10, c.E.toFixed(3)); g(20, c.N.toFixed(3)); g(30, 0); g(40, (th * 0.6).toFixed(2));
+    g(1, `${i + 1} ${o.name}${o.grade ? ` 1 in ${(100 / o.grade).toFixed(0)}` : ''}`.replace(/[\r\n]+/g, ' '));
+  });
   if (terrain?.contours) {
     terrain.contours.levels.forEach(lv => lv.lines.forEach(line => {
       g(0, 'POLYLINE'); g(8, 'CONTOURS'); g(66, 1); g(10, 0); g(20, 0); g(30, lv.level); g(70, 0);
@@ -68,6 +85,10 @@ export function toDXF(survey, P, terrain) {
   return { name: safeName(survey) + `_UTM${P.zone}${P.hemi}.dxf`, type: 'application/dxf', data: out.join('\r\n') };
 }
 
+// Outline of an object as a ring of positions (round things as 24 sides). KML colours are blue-green-red.
+const ringOf = o => o.ring || (o.t.geom === 'poly' ? o.pts : o.c ? Array.from({ length: 24 }, (_, i) => offsetLatLon(o.c.lat, o.c.lon, Math.cos(i * Math.PI / 12) * o.w / 2, Math.sin(i * Math.PI / 12) * o.w / 2)) : null);
+const kmlColor = o => { const c = (o.t.color || (o.t.cat === 'tree' ? '#3d8b37' : o.f.type === 'house' ? '#c9673d' : '#8796a5')).slice(1); return c.slice(4) + c.slice(2, 4) + c.slice(0, 2); };
+
 export function toKML(survey, P) {
   const st = survey.stations;
   const coords = [...st, st[0]].map(s => `${s.lon.toFixed(8)},${s.lat.toFixed(8)},0`).join(' ');
@@ -77,6 +98,8 @@ export function toKML(survey, P) {
 <Placemark><name>${xmlEsc(survey.project.name || 'Parcel')}</name><description>Area ${P.area.toFixed(1)} m² (${(P.area / 4046.8564224).toFixed(4)} acres), perimeter ${P.perimeter.toFixed(2)} m</description><styleUrl>#b</styleUrl>
 <Polygon><outerBoundaryIs><LinearRing><coordinates>${coords}</coordinates></LinearRing></outerBoundaryIs></Polygon></Placemark>
 ${st.map(s => `<Placemark><name>${xmlEsc(s.id)}</name><Point><coordinates>${s.lon.toFixed(8)},${s.lat.toFixed(8)},0</coordinates></Point></Placemark>`).join('\n')}
+${describe(survey).map((o, i) => { const c = p => `${p.lon.toFixed(8)},${p.lat.toFixed(8)},0`, r = ringOf(o);
+    return `<Placemark><name>${xmlEsc(`${i + 1} ${o.name}`)}</name><Style><LineStyle><color>ff${kmlColor(o)}</color><width>2</width></LineStyle><PolyStyle><color>99${kmlColor(o)}</color></PolyStyle></Style>${o.t.geom === 'line' ? `<LineString><coordinates>${o.pts.map(c).join(' ')}</coordinates></LineString>` : `<Polygon><outerBoundaryIs><LinearRing><coordinates>${[...r, r[0]].map(c).join(' ')}</coordinates></LinearRing></outerBoundaryIs></Polygon>`}</Placemark>`; }).join('\n')}
 </Document></kml>`;
   return { name: safeName(survey) + '.kml', type: 'application/vnd.google-earth.kml+xml', data };
 }
@@ -87,6 +110,7 @@ export function toGPX(survey) {
 <gpx version="1.1" creator="Land Survey" xmlns="http://www.topografix.com/GPX/1/1">
 <metadata><name>${xmlEsc(survey.project.name || 'Survey')}</name><time>${new Date(survey.created).toISOString()}</time></metadata>
 ${st.map(s => `<wpt lat="${s.lat.toFixed(8)}" lon="${s.lon.toFixed(8)}">${s.alt != null ? `<ele>${s.alt.toFixed(2)}</ele>` : ''}<name>${xmlEsc(s.id)}</name></wpt>`).join('\n')}
+${describe(survey).map((o, i) => { const c = o.c || o.pts[0]; return `<wpt lat="${c.lat.toFixed(8)}" lon="${c.lon.toFixed(8)}"><name>${xmlEsc(`${i + 1} ${o.name}`)}</name></wpt>`; }).join('\n')}
 <trk><name>Boundary</name><trkseg>${[...st, st[0]].map(s => `<trkpt lat="${s.lat.toFixed(8)}" lon="${s.lon.toFixed(8)}"></trkpt>`).join('')}</trkseg></trk>
 ${survey.track?.length ? `<trk><name>Walked track</name><trkseg>${survey.track.map(p => `<trkpt lat="${p[0]}" lon="${p[1]}"><time>${new Date(p[3]).toISOString()}</time></trkpt>`).join('')}</trkseg></trk>` : ''}
 </gpx>`;
@@ -100,6 +124,9 @@ export function toGeoJSON(survey, P) {
       geometry: { type: 'Polygon', coordinates: [[...st, st[0]].map(s => [+s.lon.toFixed(8), +s.lat.toFixed(8)])] } },
     ...st.map((s, i) => ({ type: 'Feature', properties: { station: s.id, accuracy_m: s.acc, observations: s.n || 1, easting: +P.utm[i].E.toFixed(3), northing: +P.utm[i].N.toFixed(3) },
       geometry: { type: 'Point', coordinates: [+s.lon.toFixed(8), +s.lat.toFixed(8)] } })),
+    ...describe(survey).map((o, i) => { const c = p => [+p.lon.toFixed(8), +p.lat.toFixed(8)];
+      return { type: 'Feature', properties: { object: i + 1, type: o.t.name, name: o.f.name || null, width_m: o.w, depth_m: o.t.geom === 'rect' ? o.l : undefined, area_m2: o.area && +o.area.toFixed(2), length_m: o.length && +o.length.toFixed(3), fall_m: o.f.fall, position_from: o.f.tie ? 'tape' : o.f.src },
+        geometry: o.t.geom === 'line' ? { type: 'LineString', coordinates: o.pts.map(c) } : o.c && !o.ring ? { type: 'Point', coordinates: c(o.c) } : { type: 'Polygon', coordinates: [[...(o.ring || o.pts), (o.ring || o.pts)[0]].map(c)] } }; }),
   ] };
   return { name: safeName(survey) + '.geojson', type: 'application/geo+json', data: JSON.stringify(fc, null, 1) };
 }

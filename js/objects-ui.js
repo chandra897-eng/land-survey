@@ -1,0 +1,269 @@
+// "Add to the plan" screen: place houses, temples, trees, slopes and lines on the surveyed land.
+import * as G from './geo.js';
+import * as GPS from './gps.js';
+import * as F from './features.js';
+import { CATS, TYPES, typeOf, drawSymbol, iconSVG, lettering } from './symbols.js';
+
+const esc0 = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+const $ = id => document.getElementById(id);
+const FACES = [['N', 0], ['NE', 45], ['E', 90], ['SE', 135], ['S', 180], ['SW', 225], ['W', 270], ['NW', 315]];
+const metresPerPx = (lat, z) => 156543.03392804097 * Math.cos(lat * Math.PI / 180) / 2 ** z;
+
+// Draws every object of a survey into a Leaflet layer group. Reused by the result map.
+export function drawFeatures(map, group, survey, { selected, draggable = false, onPick, onMove, onVertex } = {}) {
+  group.clearLayers();
+  const z = map.getZoom(), marks = {};
+  const tag = (p, f, dy) => { if (z >= 18) L.marker([p.lat, p.lon], { interactive: false, zIndexOffset: 300, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="obj-tag" style="top:${dy}px">${esc0(lettering(f))}</div>` }) }).addTo(group); };
+  (survey.features || []).forEach(f => {
+    const t = TYPES[f.type]; if (!t) return;
+    const sel = f.id === selected, pick = onPick ? () => onPick(f.id) : null;
+    if (t.geom === 'line' || t.geom === 'poly') {
+      const ll = f.pts.map(p => [p.lat, p.lon]);
+      const base = { interactive: !!pick, bubblingMouseEvents: false };
+      if (sel) (t.geom === 'poly' ? L.polygon : L.polyline)(ll, { color: '#ffd400', weight: 11, opacity: .8, fill: false, interactive: false }).addTo(group);
+      const add = o => { const y = (t.geom === 'poly' ? L.polygon : L.polyline)(ll, { ...base, ...o }).addTo(group); if (pick) y.on('click', pick); };
+      if (t.geom === 'poly') add({ color: t.color, weight: 2.5, fillColor: t.fill, fillOpacity: .6 });
+      else if (f.type === 'path') { add({ color: t.color, weight: 9 }); add({ color: '#efe6d4', weight: 6 }); }
+      else if (f.type === 'road') { add({ color: t.color, weight: 13 }); add({ color: '#fff', weight: 1.5, dashArray: '8 7' }); }
+      else if (f.type === 'power') { add({ color: '#fff', weight: 5 }); add({ color: t.color, weight: 3, dashArray: '10 5' }); }
+      else if (f.type === 'fence') { add({ color: '#fff', weight: 4 }); add({ color: t.color, weight: 3, dashArray: '2 7' }); }
+      else if (f.type === 'slope') {
+        add({ color: '#fff', weight: 6 }); add({ color: t.color, weight: 3.5 });
+        const e = f.pts.at(-1), s0 = f.pts[0], b = G.quickBearing(s0, e);
+        L.marker([e.lat, e.lon], { interactive: false, icon: L.divIcon({ className: '', iconSize: [22, 22], html: `<svg width="22" height="22" viewBox="-11 -11 22 22" style="transform:rotate(${b}deg)"><path d="M0 -4L7 9H-7Z" fill="${t.color}" stroke="#fff" stroke-width="1.5"/></svg>` }) }).addTo(group);
+      } else { add({ color: '#fff', weight: 6 }); add({ color: t.color, weight: 4 }); }
+      tag(t.geom === 'poly' ? { lat: f.pts.reduce((a, p) => a + p.lat, 0) / f.pts.length, lon: f.pts.reduce((a, p) => a + p.lon, 0) / f.pts.length } : { lat: (f.pts[0].lat + f.pts[1].lat) / 2, lon: (f.pts[0].lon + f.pts[1].lon) / 2 }, f, 8);
+      if (sel && onVertex) f.pts.forEach((p, i) => {
+        L.marker([p.lat, p.lon], { draggable: true, zIndexOffset: 900, icon: L.divIcon({ className: '', iconSize: [30, 30], html: '<div class="vtx"></div>' }) }).addTo(group)
+          .on('dragend', e => { const q = e.target.getLatLng(); onVertex(f.id, i, { lat: q.lat, lon: q.lng }); });
+      });
+      return;
+    }
+    const c = F.centre(f, survey.stations), { w, l } = F.dims(f), mpp = metresPerPx(c.lat, z);
+    const min = t.geom === 'rect' ? 24 : 26, k = Math.max(1, min * mpp / Math.max(w, l));       // keep small things visible
+    const D = Math.hypot(w, l) * 1.16, px = Math.max(34, D / mpp * k), vb = px * mpp / k;
+    const rot = t.geom === 'rect' ? (f.rot ?? 180) - 180 : 0;
+    const halo = sel ? (t.geom === 'rect' ? `<rect x="${-w / 2}" y="${-l / 2}" width="${w}" height="${l}" fill="none" stroke="#ffd400" stroke-width="${vb * .09}"/>` : `<circle r="${w / 2}" fill="none" stroke="#ffd400" stroke-width="${vb * .1}"/>`) : '';
+    const dot = sel && f.at === 'k' && t.geom === 'rect' ? `<circle cx="${-w / 2}" cy="${l / 2}" r="${vb * .055}" fill="#d23c3c" stroke="#fff" stroke-width="${vb * .02}"/>` : '';
+    const m = L.marker([c.lat, c.lon], { draggable, interactive: !!pick, zIndexOffset: sel ? 800 : t.geom === 'rect' ? 0 : 200,
+      icon: L.divIcon({ className: 'obj', iconSize: [px, px], html: `<svg width="${px}" height="${px}" viewBox="${-vb / 2} ${-vb / 2} ${vb} ${vb}"><g transform="rotate(${rot})">${halo}${drawSymbol(f.type, w, l)}${dot}</g></svg>` }) }).addTo(group);
+    tag(c, f, (t.geom === 'rect' ? Math.max(...F.footprint(f, survey.stations).map(p => (c.lat - p.lat) * 110600)) : l / 2) / mpp * k + 4);
+    if (pick) m.on('click', pick);
+    if (draggable) m.on('dragend', e => { const q = e.target.getLatLng(); onMove(f.id, { lat: q.lat, lon: q.lng }); });
+    marks[f.id] = m;
+  });
+  return marks;
+}
+
+export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, stationsOf, fmtLen, unit, readTape, lenInputs }) {
+  let map, group, base, me, s, st, mode, cat = 'build', sel = null, draft = null, onDone, off = null, rec = null, recent = [], ghostZoom;
+  const sheet = () => $('objSheet');
+  const ringOf = () => st.map(p => [p.lat, p.lon]);
+  const find = id => s.features.find(f => f.id === id);
+  const persist = () => save(s);
+
+  // Centre of the part of the map that the sheet does not cover.
+  function focusPx() {
+    const m = $('mapObjects').getBoundingClientRect(), p = sheet().getBoundingClientRect();
+    return p.width < m.width - 40 ? L.point((p.left - m.left) / 2, m.height / 2) : L.point(m.width / 2, (p.top - m.top) / 2);
+  }
+  const focusLL = () => { const q = map.containerPointToLatLng(focusPx()); return { lat: q.lat, lon: q.lng }; };
+  function centreOn(p, zoom = map.getZoom()) {
+    const size = map.getSize(), f = focusPx(), q = map.project([p.lat, p.lon ?? p.lng], zoom).add([size.x / 2 - f.x, size.y / 2 - f.y]);
+    map.setView(map.unproject(q, zoom), zoom, { animate: false });
+  }
+  function fit() {
+    const b = L.latLngBounds(ringOf()), m = $('mapObjects').getBoundingClientRect(), p = sheet().getBoundingClientRect(), side = p.width < m.width - 40;
+    map.fitBounds(b, { paddingTopLeft: [30, 40], paddingBottomRight: side ? [p.width + 30, 40] : [30, m.height - (p.top - m.top) + 24], animate: false });
+  }
+
+  function redraw() {
+    base.clearLayers();
+    L.polygon(ringOf(), { color: '#ff3b3b', weight: 3, fillOpacity: .05, interactive: false }).addTo(base);
+    st.forEach(p => L.marker([p.lat, p.lon], { interactive: false, icon: L.divIcon({ className: '', html: `<div class="stn-label">${esc(p.id)}</div>`, iconSize: null, iconAnchor: [9, 10] }) }).addTo(base));
+    drawFeatures(map, group, s, { selected: sel, draggable: mode !== 'place', onPick: mode === 'place' ? null : id => select(id),
+      onMove: (id, c) => { const f = find(id), a = F.anchorFromCentre(f, c); delete f.tie; f.lat = a.lat; f.lon = a.lon; delete f.acc; f.src = 'map'; persist(); select(id); },
+      onVertex: (id, i, p) => { find(id).pts[i] = p; persist(); select(id); } });
+    if (draft?.pts?.length) {
+      const c = TYPES[draft.type].color;
+      L.polyline(draft.pts.map(p => [p.lat, p.lon]), { color: '#fff', weight: 6, interactive: false }).addTo(group);
+      L.polyline(draft.pts.map(p => [p.lat, p.lon]), { color: c, weight: 4, interactive: false }).addTo(group);
+      draft.pts.forEach(p => L.marker([p.lat, p.lon], { interactive: false, icon: L.divIcon({ className: '', iconSize: [30, 30], html: '<div class="vtx"></div>' }) }).addTo(group));
+    }
+    ghost();
+  }
+  function ghost() {
+    const g = $('objGhost'); g.hidden = mode !== 'place'; if (g.hidden) return;
+    const p = focusPx(), t = TYPES[draft.type]; g.style.left = p.x + 'px'; g.style.top = p.y + 'px';
+    if (t.geom === 'line' || t.geom === 'poly') { $('objGhostSym').innerHTML = ''; return; }
+    const { w, l } = F.dims(draft), mpp = metresPerPx(focusLL().lat, map.getZoom()), px = Math.max(34, Math.hypot(w, l) * 1.16 / mpp), vb = Math.max(w, l) / mpp < 24 ? Math.hypot(w, l) * 1.16 : px * mpp;
+    $('objGhostSym').innerHTML = `<svg width="${px}" height="${px}" viewBox="${-vb / 2} ${-vb / 2} ${vb} ${vb}"><g transform="rotate(${t.geom === 'rect' ? (draft.rot ?? 180) - 180 : 0})">${drawSymbol(draft.type, w, l)}</g></svg>`;
+  }
+
+  // ---- Sheet: menu ----
+  function menu() {
+    const spot = focusLL(); mode = 'menu'; sel = null; draft = null;
+    const list = s.features;
+    sheet().innerHTML = `<div class="sheet-head"><div><div class="step-k">After the boundary</div><div class="step-t">Add to the plan</div></div><button class="btn primary sm" id="oDone">Done</button></div>
+      <div class="seg" role="tablist">${Object.entries(CATS).map(([k, n]) => `<button role="tab" aria-selected="${k === cat}" data-cat="${k}">${n}</button>`).join('')}</div>
+      <div class="obj-grid">${Object.entries(TYPES).filter(([, t]) => t.cat === cat).map(([k, t]) => `<button data-type="${k}">${iconSVG(k, 46)}<span>${t.name}</span></button>`).join('')}</div>
+      ${list.length ? `<h2 class="sec">On this plan (${list.length})</h2><div class="obj-list">${list.map(f => `<button data-pick="${f.id}">${iconSVG(f.type, 28)}<span>${esc(f.name || typeOf(f).name)}</span></button>`).join('')}</div>` : '<p class="hint" style="margin-top:12px">Choose what you want to draw. You can move, resize or delete it any time.</p>'}`;
+    $('oDone').onclick = () => onDone();
+    sheet().querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { cat = b.dataset.cat; menu(); });
+    sheet().querySelectorAll('[data-type]').forEach(b => b.onclick = () => start(b.dataset.type));
+    sheet().querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { const f = find(b.dataset.pick); select(f.id); centreOn(f.pts ? f.pts[0] : F.centre(f, st)); });
+    sheet().scrollTop = 0; centreOn(spot); redraw();
+  }
+
+  // ---- Sheet: placing ----
+  function start(type, like) {
+    const t = TYPES[type];
+    draft = { type, ...(like || {}), id: 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5) };
+    delete draft.tie; delete draft.name; delete draft.at; delete draft.acc;
+    if (t.geom === 'rect') { draft.w ??= t.w; draft.l ??= t.l; draft.rot ??= 180; } else if (t.geom === 'round') draft.d ??= t.d; else draft.pts = [];
+    mode = 'place'; sel = null; const at = focusLL();
+    placeSheet(); centreOn(F.isInside(at, st) ? at : L.latLngBounds(ringOf()).getCenter(), Math.max(19, map.getZoom()));
+    redraw();
+  }
+  function placeSheet() {
+    const t = TYPES[draft.type], line = !!draft.pts, n = draft.pts?.length || 0, slope = draft.type === 'slope';
+    const need = t.geom === 'poly' ? 3 : 2;
+    const head = line ? (slope ? (n ? 'Now mark the low end' : 'Mark the high end of the slope') : n ? `Mark point ${n + 1}` : 'Mark the first point') : `Place: ${t.name}`;
+    sheet().innerHTML = `<div class="sheet-head"><div class="obj-title">${iconSVG(draft.type, 40)}<div class="step-t">${head}</div></div><button class="btn sm" id="pCancel">Cancel</button></div>
+      <p class="hint">Move the map until the ${line ? 'cross is on the spot' : 'object is where it should be'}. On a computer you can also click the spot.</p>
+      <div class="actions"><button class="btn primary big span" id="pHere">${line ? 'Add this point' : 'Place here'}</button>
+        <button class="btn" id="pGps">${t.geom === 'rect' ? 'Use GPS at a corner' : 'Use GPS where I stand'}</button>
+        ${line ? `<button class="btn" id="pUndo" ${n ? '' : 'disabled'}>Undo point</button>${t.max === 2 ? '' : `<button class="btn ok span" id="pEnd" ${n >= need ? '' : 'disabled'}>Finish (${n} point${n === 1 ? '' : 's'})</button>`}` : '<button class="btn" id="pTape">Tape from 2 corners</button>'}</div>
+      ${t.geom === 'rect' ? '<p class="hint" style="margin:10px 0 0">For a small building, tape from two corners is much more exact than GPS.</p>' : ''}`;
+    $('pCancel').onclick = () => { stopRec(); menu(); };
+    $('pHere').onclick = () => put(focusLL(), 'map');
+    $('pGps').onclick = gpsHere;
+    if ($('pTape')) $('pTape').onclick = async () => { const r = await tapeDialog(draft); if (r) { Object.assign(draft, r); commit(); } };
+    if ($('pUndo')) $('pUndo').onclick = () => { draft.pts.pop(); placeSheet(); redraw(); };
+    if ($('pEnd')) $('pEnd').onclick = commit;
+  }
+  function put(p, src, acc) {
+    if (draft.pts) { draft.pts.push({ lat: p.lat, lon: p.lon }); if (draft.pts.length === TYPES[draft.type].max) return commit(); placeSheet(); return redraw(); }
+    Object.assign(draft, { lat: p.lat, lon: p.lon, src });
+    if (src === 'gps') { draft.acc = +acc.toFixed(1); if (TYPES[draft.type].geom === 'rect') draft.at = 'k'; }
+    commit();
+  }
+  function commit() { const f = draft; draft = null; s.features.push(f); persist(); select(f.id); }
+
+  function startGps() {
+    if (off) return;
+    if (s.practice) GPS.startSimulation(s.simCenter || st[0]); else GPS.startGPS();
+    off = GPS.onFix(f => {
+      if (!f) { if (GPS.gpsError()) toast(GPS.gpsError()); return; }
+      recent.push(f); if (recent.length > 30) recent.shift();
+      if (!me) me = L.marker([f.lat, f.lon], { interactive: false, zIndexOffset: 1000, icon: L.divIcon({ className: '', html: '<div class="me-dot"></div>', iconSize: [18, 18] }) }).addTo(map);
+      me.setLatLng([f.lat, f.lon]);
+    });
+  }
+  function stopRec() { rec?.cancel(); rec = null; }
+  async function gpsHere() {
+    if (rec) return;
+    const rect = TYPES[draft.type].geom === 'rect';
+    if (rect && !await confirmBox('Stand at the front-left corner', 'Face the front of the building. Stand at its <b>left front corner</b> and hold the phone still for 10 seconds.', 'I am there')) return;
+    startGps(); if (mode !== 'place') return;
+    const b = $('pGps'); b.disabled = true; b.textContent = 'Reading GPS…';
+    rec = new GPS.Recorder({ seconds: 10, maxAcc: 60,
+      onProgress: p => { if ($('pGps')) $('pGps').textContent = `Keep still… ${Math.max(0, Math.ceil(p.seconds - p.elapsed))} s`; },
+      onDone: r => { rec = null; if (mode !== 'place') return; put(r, 'gps', r.acc); centreOn(r); toast(`Marked with GPS, ±${r.acc.toFixed(1)} m. Drag it if the picture shows it elsewhere.`, 4500); },
+      onFail: m => { rec = null; toast(m, 4000); if (mode === 'place') placeSheet(); } });
+  }
+
+  // ---- Two taped distances from boundary corners ----
+  async function tapeDialog(f) {
+    const rect = typeOf(f).geom === 'rect', t0 = f.tie;
+    const near = [...st].map(p => ({ p, d: G.quickDist(p, f.lat != null ? F.anchor(f, st) : focusLL()) })).sort((a, b) => a.d - b.d).map(x => x.p.id);
+    const opt = v => st.map(p => `<option ${p.id === v ? 'selected' : ''}>${esc(p.id)}</option>`).join('');
+    let out = null;
+    const check = () => {
+      const say = m => { $('xMsg').hidden = false; $('xMsg').textContent = m; return false; };
+      const a = st.find(p => p.id === $('xA').value), b = st.find(p => p.id === $('xB').value), da = readTape('xDa'), db = readTape('xDb');
+      if (a === b) return say('Pick two different corners.');
+      if (!(da > 0) || !(db > 0)) return say('Enter both tape lengths.');
+      const L1 = F.fromTies(a, b, da, db, 1), R1 = F.fromTies(a, b, da, db, -1);
+      if (!L1) return say(`These lengths cannot meet: ${a.id} and ${b.id} are ${fmtLen(G.inverse(a.lat, a.lon, b.lat, b.lon).s)} apart. Check both.`);
+      const il = F.isInside(L1, st), ir = F.isInside(R1, st), c = focusLL();
+      const side = il !== ir ? (il ? 1 : -1) : G.quickDist(L1, c) <= G.quickDist(R1, c) ? 1 : -1, p = side > 0 ? L1 : R1;
+      out = { tie: { a: a.id, b: b.id, da, db, side }, lat: p.lat, lon: p.lon, src: 'tape', ...(rect ? { at: 'k' } : {}) };
+      return true;
+    };
+    const p = modal(`<h3>Tape from 2 corners</h3>
+      <p>Measure from two boundary corners to ${rect ? 'the <b>front-left corner</b> of the building (left when you face its front)' : 'the middle of the object'}. Hold the tape level.</p>
+      <div class="tie"><label>From corner<select id="xA">${opt(t0?.a || near[0])}</select></label><label>Tape length${lenInputs('xDa', t0?.da)}</label></div>
+      <div class="tie"><label>From corner<select id="xB">${opt(t0?.b || near[1])}</select></label><label>Tape length${lenInputs('xDb', t0?.db)}</label></div>
+      <div class="warnbox" id="xMsg" hidden></div>`, [{ label: 'Cancel', value: false }, { label: 'Place it', value: true, cls: 'primary', check }]);
+    return await p ? out : null;
+  }
+
+  // ---- Sheet: edit ----
+  function select(id) {
+    const f = find(id); if (!f) return menu();
+    const spot = focusLL(); mode = 'edit'; sel = id; draft = null;
+    const t = typeOf(f), [o] = F.describe({ features: [f], stations: st }), row = (a, b) => `<div><span>${a}</span><b>${b}</b></div>`;
+    let info = '';
+    if (o.set) info = row(o.set.inside ? 'To boundary' : 'Outside or on boundary', `${fmtLen(o.set.d)} (${esc(o.set.side)})`);
+    if (f.src === 'gps') info += row('Placed by GPS', `±${f.acc} m`); else if (f.tie) info += row('Taped from', `${esc(f.tie.a)} and ${esc(f.tie.b)}`);
+    if (o.length) info += row(t.geom === 'poly' ? 'Around' : 'Length', fmtLen(o.length));
+    if (o.area) info += row('Size', `${G.fmtNum(o.area / G.FT ** 2, 0)} sq ft`);
+    if (o.grade) info += row('Steepness', `${o.grade.toFixed(1)}%, 1 in ${(100 / o.grade).toFixed(1)}`);
+    sheet().innerHTML = `<div class="sheet-head"><div class="obj-title">${iconSVG(f.type, 40)}<input id="eN" value="${esc(f.name || '')}" placeholder="${esc(t.name)}" aria-label="Name"></div><button class="btn primary sm" id="eOk">OK</button></div>
+      ${t.geom === 'rect' ? `<div class="tie even"><label>Front width${lenInputs('eW', F.dims(f).w)}</label><label>Depth${lenInputs('eL', F.dims(f).l)}</label></div>
+        <div class="lbl">Front faces <b id="eDeg">${Math.round(f.rot ?? 180)}°</b></div><div class="faces">${FACES.map(([n, a]) => `<button data-face="${a}" class="${Math.round(f.rot ?? 180) === a ? 'on' : ''}">${n}</button>`).join('')}</div>
+        <input type="range" id="eR" min="0" max="359" step="1" value="${Math.round(f.rot ?? 180)}" aria-label="Turn">
+        <label class="inline">Line up with side<select id="eA"><option value="">Choose</option>${st.map((p, i) => `<option value="${i}">${esc(p.id)}–${esc(st[(i + 1) % st.length].id)}</option>`).join('')}</select></label>`
+      : t.geom === 'round' ? `<label>${t.size || 'Width of the leaves (spread)'}${lenInputs('eW', F.dims(f).w)}</label>`
+      : f.type === 'slope' ? `<label>Height drop from top to bottom, if measured${lenInputs('eF', f.fall)}</label>` : ''}
+      <div class="facts">${info}</div>
+      <p class="hint">Drag ${f.pts ? 'the round handles' : 'it on the map'} to move it.</p>
+      <div class="actions three">${f.pts ? '' : `<button class="btn" id="eTape">${f.tie ? 'Change tape' : 'Tape it'}</button>`}${f.tie ? '<button class="btn" id="eFlip">Other side</button>' : ''}${f.type === 'slope' ? '<button class="btn" id="eRev">Reverse</button>' : ''}
+        <button class="btn" id="eMore">Add another</button><button class="btn danger" id="eDel">Delete</button></div>`;
+    const upd = fn => { fn(); persist(); select(id); };
+    $('eOk').onclick = () => { document.activeElement?.blur(); menu(); };
+    $('eN').onchange = e => { f.name = e.target.value.trim(); persist(); };
+    const len = (key, fn) => sheet().querySelectorAll(`[data-len="${key}"]`).forEach(i => i.onchange = () => {
+      const v = readTape(key); if (!(v >= 0)) return toast('Enter a number.'); fn(v); persist(); redraw(); facts(f); });
+    if (t.geom === 'rect') {
+      len('eW', v => { if (v > 0) f.w = v; }); len('eL', v => { if (v > 0) f.l = v; });
+      const turn = a => { f.rot = Math.round(G.norm360(a) * 10) / 10; $('eDeg').textContent = Math.round(f.rot) + '°'; $('eR').value = f.rot;
+        sheet().querySelectorAll('[data-face]').forEach(b => b.classList.toggle('on', +b.dataset.face === Math.round(f.rot))); redraw(); };
+      sheet().querySelectorAll('[data-face]').forEach(b => b.onclick = () => { turn(+b.dataset.face); persist(); facts(f); });
+      $('eR').oninput = e => turn(+e.target.value); $('eR').onchange = () => { persist(); facts(f); };
+      // Lining up picks the direction closest to the present one, so the front does not jump around.
+      $('eA').onchange = e => { if (e.target.value === '') return; const i = +e.target.value, a = st[i], b = st[(i + 1) % st.length], br = G.inverse(a.lat, a.lon, b.lat, b.lon).az1;
+        const cur = f.rot ?? 180, best = [0, 90, 180, 270].map(k => G.norm360(br + k)).sort((x, y) => Math.abs((x - cur + 540) % 360 - 180) - Math.abs((y - cur + 540) % 360 - 180))[0]; turn(best); persist(); facts(f); };
+    } else if (t.geom === 'round') len('eW', v => { if (v > 0) f.d = v; });
+    else if (f.type === 'slope') len('eF', v => { f.fall = v; });
+    if ($('eTape')) $('eTape').onclick = async () => { const r = await tapeDialog(f); if (r) { delete f.acc; upd(() => Object.assign(f, r)); centreOn(F.centre(f, st)); } };
+    if ($('eFlip')) $('eFlip').onclick = () => upd(() => { f.tie.side *= -1; Object.assign(f, F.anchor(f, st)); });
+    if ($('eRev')) $('eRev').onclick = () => upd(() => f.pts.reverse());
+    $('eMore').onclick = () => { const { w, l, rot, d } = f; start(f.type, JSON.parse(JSON.stringify({ w, l, rot, d }))); };
+    $('eDel').onclick = async () => { if (!await confirmBox('Delete this object?', `${esc(f.name || t.name)} will be removed from the plan.`, 'Delete', 'danger')) return; s.features = s.features.filter(x => x.id !== id); persist(); menu(); };
+    sheet().scrollTop = 0; centreOn(spot); redraw();
+  }
+  function facts(f) {          // refresh the figures without rebuilding the inputs being typed in
+    const box = sheet().querySelector('.facts'); if (!box) return;
+    const [o] = F.describe({ features: [f], stations: st }), row = (a, b) => `<div><span>${a}</span><b>${b}</b></div>`;
+    box.innerHTML = (o.set ? row(o.set.inside ? 'To boundary' : 'Outside or on boundary', `${fmtLen(o.set.d)} (${esc(o.set.side)})`) : '') + (o.length ? row('Length', fmtLen(o.length)) : '') +
+      (o.area ? row('Size', `${G.fmtNum(o.area / G.FT ** 2, 0)} sq ft`) : '') + (o.grade ? row('Steepness', `${o.grade.toFixed(1)}%, 1 in ${(100 / o.grade).toFixed(1)}`) : '');
+  }
+
+  return {
+    open(survey, done) {
+      s = survey; s.features = s.features || []; st = stationsOf(s); onDone = done; recent = [];
+      if (!map) {
+        map = makeMap('mapObjects', { zoomControl: false }); L.control.zoom({ position: 'topleft' }).addTo(map);
+        base = L.layerGroup().addTo(map); group = L.layerGroup().addTo(map);
+        map.on('zoomend', () => redraw()); map.on('resize', () => ghost());
+        map.on('click', e => { if (mode === 'place') centreOn({ lat: e.latlng.lat, lon: e.latlng.lng }); else if (mode === 'edit') menu(); });
+        $('objLocate').onclick = () => { startGps(); const f = recent.at(-1); if (f) centreOn(f, Math.max(19, map.getZoom())); else toast('Finding your position…'); };
+      }
+      map.setView(ringOf()[0], 18, { animate: false }); map.invalidateSize({ animate: false }); menu(); fit(); redraw();
+    },
+    close() { stopRec(); off?.(); off = null; me?.remove(); me = null; GPS.stopGPS(); mode = 'menu'; },
+  };
+}

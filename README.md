@@ -77,6 +77,24 @@ and the exports show the **corrected** survey, and also the **as-measured (GPS o
 Tick **Practice mode** on the New survey screen. A simulated GPS walks around a demo field so you can learn
 the steps and see a sample report. Practice reports are watermarked *PRACTICE · SIMULATED GPS*.
 
+### Rooms, trees and slopes (after the boundary)
+
+Open the finished survey → **Add to the plan**. Choose a house, temple, washroom, well, tree, slope, road and so on.
+
+- **Place here:** move the map under the crosshair. **Use GPS:** stand there for 10 seconds.
+  **Tape from 2 corners:** measure from two boundary corners. This is the most exact way for small buildings.
+- Then enter the size, the way the front faces, and a name. For a slope, enter the height drop to get the gradient.
+- Objects appear on the plan (with an enlarged second sheet when it helps), in a numbered schedule, and in all exports.
+
+### Work on a computer
+
+**Phone to computer** → **Send selected** (AirDrop, email, Drive). Open the same web address on the computer and
+choose or drop the file. Send it back the same way; the app asks before replacing an older version.
+
+### Updates
+
+Tap the round-arrow button at the top of the Home screen. The app updates in place and keeps your surveys and maps.
+
 ## 5. Back up your surveys
 Surveys live only on the phone. In **Settings → Export backup** save the backup file to Files / iCloud Drive regularly.
 **Import backup** restores it (also onto a new phone).

@@ -1,10 +1,11 @@
 // Service worker: makes the app open with no internet, and serves downloaded map tiles from the phone.
-const VERSION = 'v1.3.0';
+const VERSION = 'v1.4.0';
 const APP_CACHE = 'ls-app-' + VERSION;
 const TILE_CACHE = 'ls-tiles-v1';
 const APP_FILES = [
   './', 'index.html', 'manifest.webmanifest', 'css/app.css',
   'js/app.js', 'js/geo.js', 'js/gps.js', 'js/store.js', 'js/offline.js', 'js/terrain.js', 'js/report.js', 'js/export.js', 'js/adjust.js',
+  'js/symbols.js', 'js/features.js', 'js/objects-ui.js',
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css',
   'vendor/leaflet/images/layers.png', 'vendor/leaflet/images/layers-2x.png',
   'vendor/leaflet/images/marker-icon.png', 'vendor/leaflet/images/marker-icon-2x.png', 'vendor/leaflet/images/marker-shadow.png',

@@ -256,6 +256,8 @@ export function quickBearing(a, b) {
   return norm360(Math.atan2((b.lon - a.lon) * Math.cos(φ), b.lat - a.lat) * R2D);
 }
 export function offsetLatLon(lat, lon, dx, dy) {
-  const R = 6371008.8;
-  return { lat: lat + dy / R * R2D, lon: lon + dx / (R * Math.cos(lat * D2R)) * R2D };
+  // Ellipsoidal radii of curvature (WGS 84), so short offsets are true to the millimetre.
+  const e2 = 0.00669437999014, a = 6378137, k = 1 - e2 * Math.sin(lat * D2R) ** 2;
+  const M = a * (1 - e2) / k ** 1.5, N = a / Math.sqrt(k);
+  return { lat: lat + dy / M * R2D, lon: lon + dx / (N * Math.cos(lat * D2R)) * R2D };
 }

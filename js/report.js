@@ -1,8 +1,10 @@
 // Survey report: A4 boundary plan (SVG, drawn to scale on the UTM grid) + coordinate & line schedules.
 import { AREA_UNITS, FT, fmtBearing, fmtAngle, fmtLatLonDMS, fmtNum, toUTM, quickDist, ACC_TO_SIGMA, SIGMA_TO_R95, dms } from './geo.js';
+import { describe } from './features.js';
+import { drawSymbol, iconSVG, lineSVG, areaSVG, lettering } from './symbols.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const SCALES = [100, 200, 250, 500, 1000, 1250, 2000, 2500, 5000, 10000, 20000, 25000, 50000, 100000];
+const SCALES = [100, 200, 250, 500, 1000, 1250, 1500, 2000, 2500, 5000, 10000, 20000, 25000, 50000, 100000];
 
 // All report dates and times are Indian Standard Time (UTC+05:30), whatever the phone's time zone.
 const IST = 'Asia/Kolkata';
@@ -54,7 +56,7 @@ function niceStep(range, target = 5) {
 }
 
 // ---------- Plan sheet ----------
-function planSVG(survey, P, terrain, cfg, Ad) {
+function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = positions to enlarge (second sheet)
   const W = 172, H = 240;                                 // mm; fits A4 inside iPhone print margins at true scale
   const frame = { x: 0.5, y: 0.5, w: W - 1, h: H - 1 };
   const header = { y: 0.5, h: 13 };
@@ -62,7 +64,7 @@ function planSVG(survey, P, terrain, cfg, Ad) {
   const strip = { y: 168, h: 15 };
   const tb = { y: 183, h: H - 183.5 };
 
-  const E = P.utm.map(u => u.E), N = P.utm.map(u => u.N);
+  const ext0 = detail || P.utm, E = ext0.map(u => u.E), N = ext0.map(u => u.N), id = detail ? 'D' : '';
   const minE = Math.min(...E), maxE = Math.max(...E), minN = Math.min(...N), maxN = Math.max(...N);
   const cE = (minE + maxE) / 2, cN = (minN + maxN) / 2;
   const ext = Math.max(maxE - minE, (maxN - minN) * draw.w / draw.h, 1);
@@ -75,20 +77,20 @@ function planSVG(survey, P, terrain, cfg, Ad) {
   const e0 = cE - wE / 2, e1 = cE + wE / 2, n0 = cN - wN / 2, n1 = cN + wN / 2;
 
   let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}mm" height="${H}mm" class="plan-svg" font-family="Helvetica, Arial, sans-serif">`;
-  s += `<defs><clipPath id="clipDraw"><rect x="${draw.x}" y="${draw.y}" width="${draw.w}" height="${draw.h}"/></clipPath>
-    <pattern id="hatch" width="2.4" height="2.4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="2.4" stroke="#1f4e79" stroke-width="0.12" opacity="0.35"/></pattern></defs>`;
+  s += `<defs><clipPath id="clipDraw${id}"><rect x="${draw.x}" y="${draw.y}" width="${draw.w}" height="${draw.h}"/></clipPath>
+    <pattern id="hatch${id}" width="2.4" height="2.4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><line x1="0" y1="0" x2="0" y2="2.4" stroke="#1f4e79" stroke-width="0.12" opacity="0.35"/></pattern></defs>`;
   s += `<rect x="0" y="0" width="${W}" height="${H}" fill="#fff"/>`;
   s += `<rect x="${frame.x}" y="${frame.y}" width="${frame.w}" height="${frame.h}" fill="none" stroke="#000" stroke-width="0.7"/>`;
   // Header
   s += `<line x1="0.5" y1="${header.h}" x2="${W - 0.5}" y2="${header.h}" stroke="#000" stroke-width="0.35"/>`;
-  s += `<text x="4" y="6.2" font-size="4.6" font-weight="700" letter-spacing="0.3">BOUNDARY SURVEY PLAN</text>`;
-  s += `<text x="4" y="10.6" font-size="2.5" fill="#333">GNSS perimeter survey · ${esc(survey.project.name || 'Untitled parcel')}</text>`;
-  s += `<text x="${W - 4}" y="6.2" font-size="3" text-anchor="end" font-weight="700">${drawingNo(survey)}</text>`;
-  s += `<text x="${W - 4}" y="10.6" font-size="2.3" text-anchor="end" fill="#333">Scale 1:${denom.toLocaleString()} on A4</text>`;
+  s += `<text x="4" y="6.2" font-size="4.6" font-weight="700" letter-spacing="0.3">${detail ? 'SITE DETAIL PLAN' : 'BOUNDARY SURVEY PLAN'}</text>`;
+  s += `<text x="4" y="10.6" font-size="2.5" fill="#333">${detail ? 'Enlarged view of the objects on the plot' : 'GNSS perimeter survey'} · ${esc(survey.project.name || 'Untitled parcel')}</text>`;
+  s += `<text x="${W - 4}" y="6.2" font-size="3" text-anchor="end" font-weight="700">${drawingNo(survey)}${detail ? ' / 2' : ''}</text>`;
+  s += `<text x="${W - 4}" y="10.6" font-size="2.3" text-anchor="end" fill="#333">Scale 1:${denom.toLocaleString()} on A4${detail ? ` · object ${detail.nos.length > 1 ? 'numbers as in the' : 'number as in the'} schedule` : ''}</text>`;
 
   // Grid
   const gStep = niceStep(Math.max(wE, wN), 6);
-  s += `<g clip-path="url(#clipDraw)">`;
+  s += `<g clip-path="url(#clipDraw${id})">`;
   for (let e = Math.ceil(e0 / gStep) * gStep; e <= e1; e += gStep) s += `<line x1="${X(e)}" y1="${draw.y}" x2="${X(e)}" y2="${draw.y + draw.h}" stroke="#9fb3c8" stroke-width="0.12" stroke-dasharray="0.8 0.8"/>`;
   for (let n = Math.ceil(n0 / gStep) * gStep; n <= n1; n += gStep) s += `<line x1="${draw.x}" y1="${Y(n)}" x2="${draw.x + draw.w}" y2="${Y(n)}" stroke="#9fb3c8" stroke-width="0.12" stroke-dasharray="0.8 0.8"/>`;
 
@@ -115,11 +117,61 @@ function planSVG(survey, P, terrain, cfg, Ad) {
     const rp = Ad.raw.map(st => { const u = toUTM(st.lat, st.lon, P.zone); return [X(u.E), Y(u.N)]; });
     s += `<polygon points="${rp.map(p => p.join(',')).join(' ')}" fill="none" stroke="#6b7785" stroke-width="0.3" stroke-dasharray="1.2 0.8"/>`;
   }
-  s += `<polygon points="${pp.map(p => p.join(',')).join(' ')}" fill="url(#hatch)" stroke="#c00000" stroke-width="0.55" stroke-linejoin="round"/>`;
+  s += `<polygon points="${pp.map(p => p.join(',')).join(' ')}" fill="url(#hatch${id})" stroke="#c00000" stroke-width="0.55" stroke-linejoin="round"/>`;
   // Centre of area (not the mean of the corners, which drifts towards closely spaced ones)
   let cA = 0, cx = 0, cy = 0;
   pp.forEach((p, i) => { const q = pp[(i + 1) % pp.length], w = p[0] * q[1] - q[0] * p[1]; cA += w; cx += (p[0] + q[0]) * w; cy += (p[1] + q[1]) * w; });
   cx /= 3 * cA; cy /= 3 * cA;
+
+  // Objects inside the parcel: areas, lines, buildings, trees, then their names
+  const objs = describe(survey), xy = p => { const u = toUTM(p.lat, p.lon, P.zone); return [X(u.E), Y(u.N)]; };
+  const boxes = [], names = [], order = { poly: 0, line: 1, rect: 2, round: 3 };
+  [...objs].sort((a, b) => order[a.t.geom] - order[b.t.geom]).forEach(o => {
+    const no = objs.indexOf(o) + 1, f = o.f;
+    if (o.pts) {
+      const q = o.pts.map(xy), xs = q.map(p => p[0]), ys = q.map(p => p[1]);
+      if (o.t.geom === 'poly') s += areaSVG(f.type, q); else s += lineSVG(f.type, q);
+      const mid = o.t.geom === 'poly' ? [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2] : (() => { const i = Math.floor((q.length - 1) / 2); return [(q[i][0] + q[i + 1][0]) / 2, (q[i][1] + q[i + 1][1]) / 2]; })();
+      names.push({ no, o, x: mid[0], y: mid[1], hw: 1.6, hh: 1.6 });
+      if (o.t.geom === 'poly') boxes.push([Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]);
+      else for (let i = 0; i + 1 < q.length; i++) { const L = Math.max(1, Math.ceil(Math.hypot(q[i + 1][0] - q[i][0], q[i + 1][1] - q[i][1]) / 2)); for (let j = 0; j <= L; j++) { const x = q[i][0] + (q[i + 1][0] - q[i][0]) * j / L, y = q[i][1] + (q[i + 1][1] - q[i][1]) * j / L; boxes.push([x - .8, y - .8, x + .8, y + .8]); } }
+      return;
+    }
+    const c = xy(o.c), big = Math.max(o.w, o.l) * k, g = Math.max(1, 3.4 / big);        // very small things are enlarged so they can be seen
+    let rot = 0, hw = big * g / 2, hh = hw;
+    if (o.ring) {
+      const r = o.ring.map(xy); rot = Math.atan2(r[0][1] - r[1][1], r[0][0] - r[1][0]) * 180 / Math.PI + 180;
+      hw = Math.max(...r.map(p => Math.abs(p[0] - c[0]))) * g; hh = Math.max(...r.map(p => Math.abs(p[1] - c[1]))) * g;
+    }
+    s += `<g transform="translate(${c[0].toFixed(3)} ${c[1].toFixed(3)}) rotate(${rot.toFixed(2)}) scale(${(k * g).toFixed(5)})">${drawSymbol(f.type, o.w, o.l)}</g>`;
+    boxes.push([c[0] - hw, c[1] - hh, c[0] + hw, c[1] + hh]);
+    names.push({ no, o, x: c[0], y: c[1], hw, hh });
+  });
+  // Names go where they cover nothing; in a dense grove only the number is written (see the schedule).
+  const fixed = [], pad = (x, y, q) => fixed.push([x - q, y - q, x + q, y + q]);
+  pp.forEach((p, i) => {
+    const q = pp[(i + 1) % pp.length], L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, ux = (q[0] - p[0]) / L, uy = (q[1] - p[1]) / L, dl = Math.hypot(p[0] - cx, p[1] - cy) || 1;
+    pad(p[0], p[1], 1); pad(p[0] + (p[0] - cx) / dl * 3.6, p[1] + (p[1] - cy) / dl * 3.6, 1.6);
+    for (let d = 0; d <= L; d += 1.2) pad(p[0] + ux * d, p[1] + uy * d, .5);
+    const out = (p[0] + q[0]) / 2 - uy - cx, oy = (p[1] + q[1]) / 2 + ux - cy, sg = out ** 2 + oy ** 2 < ((p[0] + q[0]) / 2 - cx) ** 2 + ((p[1] + q[1]) / 2 - cy) ** 2 ? -1 : 1;
+    if (L >= 7) for (let d = -Math.min(8, L / 2); d <= Math.min(8, L / 2); d += 1.2) for (const o of L < 14 ? [1.6] : [1.6, 4.3]) pad((p[0] + q[0]) / 2 + ux * d - uy * sg * o, (p[1] + q[1]) / 2 + uy * d + ux * sg * o, 1);
+  });
+  const hits = b => b[0] < draw.x + 1 || b[2] > draw.x + draw.w - 1 || boxes.concat(fixed).some(q => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]);
+  let lettered = '';
+  names.forEach(n => {
+    const put = (txt, fs) => {
+      const w = txt.length * fs * .56 + .4, h = fs * 1.05;
+      for (const [x, y] of [[n.x, n.y + n.hh + h * .62], [n.x, n.y - n.hh - h * .62], [n.x + n.hw + w / 2 + .5, n.y], [n.x - n.hw - w / 2 - .5, n.y]]) {
+        const b = [x - w / 2, y - h / 2, x + w / 2, y + h / 2];
+        if (hits(b)) continue;
+        boxes.push(b); lettered += `<text x="${x.toFixed(2)}" y="${y.toFixed(2)}" font-size="${fs}" font-weight="600">${esc(txt)}</text>`; return true;
+      }
+      return false;
+    };
+    if (!put(`${n.no} ${truncate(lettering(n.o.f), 26)}${n.o.grade ? ` 1 in ${fmtNum(100 / n.o.grade, n.o.grade > 10 ? 1 : 0)}` : ''}`, 1.8) && !put(String(n.no), 1.8))
+      lettered += `<text x="${n.x.toFixed(2)}" y="${n.y.toFixed(2)}" font-size="1.8" font-weight="700">${n.no}</text>`;
+  });
+  if (lettered) s += `<g fill="#111" text-anchor="middle" dominant-baseline="central" stroke="#fff" stroke-width="0.55" stroke-linejoin="round" paint-order="stroke">${lettered}</g>`;
 
   // Line annotations: grid bearing + ground distance, placed outside the parcel
   P.lines.forEach((ln, i) => {
@@ -154,10 +206,11 @@ function planSVG(survey, P, terrain, cfg, Ad) {
   for (let y = minY; y <= maxY; y += (maxY - minY) / 80 || 1) {
     let c = spans(y);
     for (const dy of [-4.5, -2, 2, 4.5]) c = c.flatMap(u => spans(y + dy).map(v => [Math.max(u[0], v[0]), Math.min(u[1], v[1])]).filter(v => v[1] > v[0]));
+    boxes.forEach(b => { if (y + 4.6 > b[1] && y - 4.6 < b[3]) c = c.flatMap(([l, r]) => [[l, Math.min(r, b[0] - 1)], [Math.max(l, b[2] + 1), r]].filter(v => v[1] > v[0])); });
     for (const [l, r] of c) { const score = r - l - 0.1 * Math.abs(y - cy); if (score > best) { best = score; lx = (l + r) / 2; ly = y; } }
   }
   const prim = cfg.primaryArea;
-  s += `<g text-anchor="middle" stroke="#fff" stroke-width="0.9" paint-order="stroke">
+  if (!detail) s += `<g text-anchor="middle" stroke="#fff" stroke-width="0.9" paint-order="stroke">
     <text x="${lx}" y="${ly - 1.2}" font-size="3.4" font-weight="700" fill="#1f4e79">AREA ${fmtArea(P.area, prim).toUpperCase()}</text>
     <text x="${lx}" y="${ly + 3}" font-size="2.3" fill="#1f4e79">${fmtArea(P.area, 'sqm')} · ${fmtArea(P.area, 'sqft')}</text></g>`;
   s += `</g>`;
@@ -190,7 +243,7 @@ function planSVG(survey, P, terrain, cfg, Ad) {
   const bx = draw.x + 5, by = draw.y + draw.h - 9;
   s += `<rect x="${bx - 2}" y="${by - 5}" width="${barM * k + 14}" height="12" fill="#fff" opacity="0.85"/>`;
   for (let i = 0; i < segs; i++) s += `<rect x="${bx + i * segM * k}" y="${by}" width="${segM * k}" height="1.4" fill="${i % 2 ? '#fff' : '#000'}" stroke="#000" stroke-width="0.2"/>`;
-  for (let i = 0; i <= segs; i++) s += `<text x="${bx + i * segM * k}" y="${by + 4}" font-size="1.7" text-anchor="middle">${fmtNum(i * segM, segM < 1 ? 1 : 0)}</text>`;
+  for (let i = 0; i <= segs; i++) s += `<text x="${bx + i * segM * k}" y="${by + 4}" font-size="1.7" text-anchor="middle">${fmtNum(i * segM, segM % 1 ? 1 : 0)}</text>`;
   s += `<text x="${bx + barM * k + 2}" y="${by + 4}" font-size="1.7">m</text>`;
   s += `<text x="${bx}" y="${by - 1.6}" font-size="1.9" font-weight="700">SCALE 1:${denom.toLocaleString()}</text>`;
 
@@ -265,6 +318,14 @@ const medianAcc = st => { const a = st.map(x => x.acc).sort((p, q) => p - q); re
 
 export function buildReport(survey, P, terrain, cfg, Ad) {
   const { svg, denom } = planSVG(survey, P, terrain, cfg, Ad);
+  const objs = describe(survey), U = p => toUTM(p.lat, p.lon, P.zone);
+  let sheet2 = null;
+  if (objs.length) {
+    const pts = objs.flatMap(o => (o.pts || o.ring || [o.c]).map(U).flatMap(u => { const q = o.pts || o.ring ? 0 : o.w / 2; return [{ E: u.E - q, N: u.N - q }, { E: u.E + q, N: u.N + q }]; }));
+    pts.nos = objs.map((_, i) => i + 1);
+    const d = planSVG(survey, P, terrain, cfg, Ad, pts);
+    if (d.denom <= denom * 0.8) sheet2 = d;                 // only when it really shows more
+  }
   const st = survey.stations;
   const r95 = s => (s.acc || 0) * ACC_TO_SIGMA * SIGMA_TO_R95;
   const du = cfg.distUnit;
@@ -277,7 +338,7 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
 
   const head = (title) => `<div class="sch-head"><div><b>${esc(title)}</b><span>${esc(survey.project.name || 'Untitled parcel')}</span></div><div>${drawingNo(survey)}</div></div>`;
 
-  let h = `<div class="page plan-page">${svg}</div>`;
+  let h = `<div class="page plan-page">${svg}</div>${sheet2 ? `<div class="page plan-page">${sheet2.svg}</div>` : ''}`;
   h += `<div class="page sched">${survey.practice ? '<div class="wm">PRACTICE · SIMULATED GPS</div>' : ''}`;
   h += head('SURVEY SCHEDULES');
 
@@ -349,6 +410,22 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
       </tbody></table>` : ''}
       <p class="note">The gap is found by laying the taped lengths along the GPS directions${t && !t.complete ? ', using GPS lengths for sides not taped' : ''}. Corners are then fitted by weighted least squares: GPS positions weighted by their uncertainty, taped lengths by ±(3 cm + 1:2000). Taped lengths fix the sides; the angles between them still come from GPS.</p></div>`;
     }
+  }
+  if (objs.length) {
+    const ftin = m => `${fmtTape(m)}<small>${fmtNum(m, 2)} m</small>`;
+    const size = o => o.t.geom === 'rect' ? `${fmtTape(o.w)} × ${fmtTape(o.l)}<small>${fmtNum(o.w, 2)} × ${fmtNum(o.l, 2)} m · ${fmtNum(o.area / FT ** 2, 0)} sq ft</small>`
+      : o.t.geom === 'round' ? `${fmtTape(o.w)} ${o.t.cat === 'tree' ? 'spread' : 'across'}<small>${fmtNum(o.w, 2)} m</small>`
+      : o.t.geom === 'poly' ? `${fmtNum(o.area / FT ** 2, 0)} sq ft<small>${fmtNum(o.area, 1)} m²</small>`
+      : `${fmtTape(o.length)} long<small>${fmtNum(o.length, 2)} m${o.grade ? ` · fall ${fmtNum(o.f.fall, 2)} m, ${fmtNum(o.grade, 1)}%` : f0(o)}</small>`;
+    const f0 = o => o.f.type === 'slope' ? ' · fall not measured' : '';
+    const how = f => f.tie ? `Tape from ${esc(f.tie.a)} (${fmtTape(f.tie.da)}) and ${esc(f.tie.b)} (${fmtTape(f.tie.db)})` : f.src === 'gps' ? `GPS, ±${fmtNum(f.acc || 0, 1)} m` : 'On satellite image';
+    const roof = objs.filter(o => o.building && o.f.type !== 'tank');
+    h += `<h3>${sec++}. Objects on the plan</h3>
+    <table class="tbl objs"><thead><tr><th>No.</th><th></th><th>Object</th><th>Size</th><th>Nearest boundary</th><th>Position from</th></tr></thead><tbody>
+    ${objs.map((o, i) => `<tr><td class="c b">${i + 1}</td><td class="c">${iconSVG(o.f.type, 22)}</td><td><b>${esc(o.name)}</b>${o.f.name ? `<small>${esc(o.t.name)}</small>` : ''}</td><td>${size(o)}</td>
+      <td>${o.set ? `${ftin(o.set.d)}<small>to side ${esc(o.set.side)}${o.set.inside ? '' : ', outside or crossing'}</small>` : '—'}</td><td>${o.pts ? 'Points marked on the map' : how(o.f)}</td></tr>`).join('')}
+    ${roof.length ? `<tr class="b"><td colspan="3" class="r">Ground covered by buildings</td><td colspan="3" class="l">${fmtNum(roof.reduce((a, o) => a + o.area, 0) / FT ** 2, 0)} sq ft (${fmtNum(roof.reduce((a, o) => a + o.area, 0), 1)} m²), ${(roof.reduce((a, o) => a + o.area, 0) / P.area * 100).toFixed(1)}% of the plot</td></tr>` : ''}</tbody></table>
+    <p class="note">Buildings and tree spreads are drawn to scale; objects too small to see at 1:${denom.toLocaleString()} are enlarged. ${sheet2 ? `The site detail plan shows them at 1:${sheet2.denom.toLocaleString()}. ` : ''}The black mark on a building is its front. Sizes are as entered. Positions from GPS or the satellite image can be out by several metres, so distances to the boundary are only as good as the position; taped positions are the most exact.</p>`;
   }
   if (terrain?.stats) {
     const t = terrain.stats;

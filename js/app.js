@@ -7,8 +7,10 @@ import * as T from './terrain.js';
 import * as R from './report.js';
 import * as X from './export.js';
 import * as A from './adjust.js';
+import { createObjectsUI, drawFeatures } from './objects-ui.js';
+import { iconSVG, typeOf } from './symbols.js';
 
-const APP_VERSION = '1.3.0';
+const APP_VERSION = '1.4.0';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let cfg = S.settings();
@@ -35,7 +37,7 @@ function modal(html, buttons = [{ label: 'OK', value: true, cls: 'primary' }]) {
 const confirmBox = (title, text, ok = 'OK', cls = 'primary') =>
   modal(`<h3>${esc(title)}</h3><p>${text}</p>`, [{ label: 'Cancel', value: false }, { label: ok, value: true, cls }]);
 
-const VIEWS = { home: 'Land Survey', offline: 'Offline maps', new: 'New survey', survey: 'Survey', result: 'Survey result', report: 'Survey report', settings: 'Settings' };
+const VIEWS = { home: 'Land Survey', offline: 'Offline maps', new: 'New survey', survey: 'Survey', result: 'Survey result', report: 'Survey report', objects: 'Add to the plan', transfer: 'Move surveys', settings: 'Settings' };
 function show(name, { title, replace = false, data } = {}) {
   if (replace) stack.pop();
   stack.push({ name, title: title || VIEWS[name], data });
@@ -46,10 +48,12 @@ function render() {
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'v-' + top.name));
   $('title').textContent = top.title;
   $('btnBack').hidden = stack.length <= 1;
-  $('gpsPill').hidden = !(top.name === 'survey');
+  $('gpsPill').hidden = !['survey', 'objects'].includes(top.name) || (top.name === 'objects' && !GPS.lastFix());
+  $('btnUpdate').hidden = !['home', 'settings'].includes(top.name);
+  if (top.name !== 'objects') objectsUI?.close();
   window.scrollTo(0, 0);
   ({ home: renderHome, offline: renderOffline, new: renderNew, survey: () => {}, result: () => renderResult(top.data),
-     report: () => renderReport(top.data), settings: renderSettings })[top.name]?.();
+     report: () => renderReport(top.data), settings: renderSettings, objects: () => renderObjects(top.data), transfer: renderTransfer })[top.name]?.();
 }
 async function back() {
   const top = stack[stack.length - 1];
@@ -66,9 +70,33 @@ $('btnBack').onclick = back;
 const parcelOpts = A.parcelOpts;
 const stationLabel = k => k < 26 ? String.fromCharCode(65 + k) : String.fromCharCode(64 + Math.floor(k / 26)) + String.fromCharCode(65 + k % 26);
 
+// Satellite photo layer. Where no photo exists at close zoom (or it was not downloaded), it enlarges the next
+// coarser one. The map server answers with one fixed 2,521-byte "not available" picture in that case.
+const PhotoLayer = L.TileLayer.extend({
+  createTile(co, done) {
+    const cv = L.DomUtil.create('canvas', 'leaflet-tile'); cv.width = cv.height = 256;
+    (async () => {
+      const z = this._getZoomForUrl();
+      for (let up = 0; up <= 5 && z - up >= 0; up++) {
+        const n = 2 ** up, x = Math.floor(co.x / n), y = Math.floor(co.y / n);
+        let img; try {
+          const r = await fetch(L.Util.template(this._url, { z: z - up, x, y }), { mode: 'cors' });
+          if (!r.ok) continue;
+          const b = await r.blob(); if (b.size === 2521) continue;
+          img = await new Promise((ok, no) => { const i = new Image(), u = URL.createObjectURL(b); i.onload = () => { URL.revokeObjectURL(u); ok(i); }; i.onerror = () => { URL.revokeObjectURL(u); no(); }; i.src = u; });
+        } catch { continue; }
+        const q = 256 / n, c = cv.getContext('2d'); c.imageSmoothingQuality = 'high';
+        c.drawImage(img, (co.x - x * n) * q, (co.y - y * n) * q, q, q, 0, 0, 256, 256);
+        cv.complete = true; return done(null, cv);
+      }
+      cv.complete = true; done(new Error('no photo'), cv);
+    })();
+    return cv;
+  },
+});
 function makeMap(el, opts = {}) {
   const m = L.map(el, { zoomControl: false, maxZoom: 21, attributionControl: true, ...opts });
-  L.tileLayer(OFF.IMAGERY_URL, { maxNativeZoom: 19, maxZoom: 21, crossOrigin: true,
+  new PhotoLayer(OFF.IMAGERY_URL, { maxNativeZoom: 19, maxZoom: 21,
     attribution: 'Imagery © Esri, Maxar, Earthstar Geographics' }).addTo(m);
   // Place names and roads on top of the satellite image (like a "hybrid" view).
   m.createPane('labels'); m.getPane('labels').style.zIndex = 350; m.getPane('labels').style.pointerEvents = 'none';
@@ -80,6 +108,7 @@ function makeMap(el, opts = {}) {
 }
 function lastPos() { try { return JSON.parse(localStorage.getItem('ls.lastpos')); } catch { return null; } }
 GPS.onFix(f => {
+  if (stack[stack.length - 1]?.name === 'objects') $('gpsPill').hidden = false;
   if (!f) { $('gpsText').textContent = GPS.gpsError() || 'No GPS'; $('gpsPill').className = 'gps-pill bad'; return; }
   if (!f.simulated) localStorage.setItem('ls.lastpos', JSON.stringify({ lat: f.lat, lon: f.lon, t: f.t }));
   $('gpsText').textContent = `${f.simulated ? 'SIM ' : ''}±${f.acc < 10 ? f.acc.toFixed(1) : Math.round(f.acc)} m`;
@@ -107,7 +136,7 @@ async function renderHome() {
   $('surveyList').innerHTML = done.length ? done.map(s => {
     let P = null; try { P = A.adjustSurvey(s)?.P; } catch {}
     return `<button class="survey-item" data-id="${s.id}">${shapeThumb(s.stations)}<div class="meta"><b>${esc(s.project.name || 'Untitled survey')}</b>
-      <small>${R.fmtDate(s.created)} · ${s.stations.length} stations ${s.practice ? '<span class="badge practice">Practice</span>' : ''}</small></div>
+      <small>${R.fmtDate(s.created)} · ${s.stations.length} corners${s.features?.length ? ` · ${s.features.length} object${s.features.length > 1 ? 's' : ''}` : ''} ${s.practice ? '<span class="badge practice">Practice</span>' : ''}</small></div>
       <div class="area">${P ? R.fmtArea(P.area, cfg.primaryArea) : '—'}</div></button>`;
   }).join('') : `<div class="empty">No surveys yet. Tap <b>New survey</b> to measure your first parcel.<br><br>Tip: turn on <b>Practice mode</b> to try it at home with simulated GPS.</div>`;
   $('surveyList').querySelectorAll('[data-id]').forEach(b => b.onclick = () => show('result', { data: b.dataset.id }));
@@ -124,6 +153,61 @@ async function renderHome() {
 $('btnNew').onclick = () => show('new');
 $('btnOffline').onclick = () => show('offline');
 $('btnSettings').onclick = () => show('settings');
+$('btnTransfer').onclick = () => show('transfer');
+
+// ---------------- OBJECTS ON THE PLAN ----------------
+let objectsUI = null;
+// Length inputs in the user's tape unit. readLen returns metres.
+const lenInputs = (key, m) => {
+  const u = cfg.tapeUnit, v = m > 0 ? R.toFtIn(m) : null, f = (p, val, ph) => `<span class="unit-in"><input data-len="${key}" data-p="${p}" type="number" inputmode="decimal" step="any" min="0" value="${val}" aria-label="${ph}"><i>${ph}</i></span>`;
+  return `<span class="len-in">${u === 'ft' ? f('a', v ? v.ft : '', 'ft') + f('b', v ? v.inch : '', 'in') : f('a', m > 0 ? +m.toFixed(3) : '', 'm')}</span>`;
+};
+const readLen = key => readTape(document.querySelector(`[data-len="${key}"][data-p="a"]`), document.querySelector(`[data-len="${key}"][data-p="b"]`), cfg.tapeUnit);
+function renderObjects(id) {
+  const s = S.getSurvey(id); if (!s) return back();
+  objectsUI = objectsUI || createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save: S.saveSurvey, stationsOf: x => correctedView(x).sc.stations,
+    fmtLen: m => R.fmtTape(m, cfg.tapeUnit), readTape: readLen, lenInputs });
+  objectsUI.open(s, back);
+}
+
+// ---------------- MOVE SURVEYS BETWEEN PHONE AND COMPUTER ----------------
+const fileSafe = t => (t || 'survey').replace(/[^\w\-]+/g, '_').slice(0, 40);
+async function sendSurveys(list) {
+  if (!list.length) return toast('There are no surveys to send yet.');
+  const name = list.length === 1 ? `${fileSafe(list[0].project.name)}_${list[0].id}.json` : `land-surveys-${S.newId()}.json`;
+  const r = await X.shareFile({ name, type: 'application/json', data: S.exportSurveys(list) });
+  if (r === 'downloaded') toast(`Saved ${name} to your downloads`, 4000);
+}
+async function openSurveyFile(file) {
+  if (!file) return;
+  if (run && run.phase !== 'done') return toast('Finish or pause the survey first.');
+  try {
+    const r = S.readBackup(await file.text()), n = a => `${a.length} survey${a.length === 1 ? '' : 's'}`;
+    let put = r.fresh;
+    if (r.newer.length && await confirmBox('Replace with the newer version?', `The file has later changes to ${r.newer.map(s => `<b>${esc(s.project.name || 'Untitled survey')}</b>`).join(', ')}. The version on this device will be replaced.`, 'Replace')) put = [...put, ...r.newer];
+    if (put.length) { try { S.putSurveys(put); } catch { throw new Error('This device has no room left for these surveys. Delete old ones and try again.'); } }
+    toast(put.length ? `Opened ${n(put)}` : r.same.length ? 'These surveys are already here, and nothing in the file is newer.' : r.bad ? 'The surveys in this file could not be read.' : 'No surveys were added.', 4500);
+    if (put.length === 1 && put[0].status === 'complete') { stack.length = 1; show('result', { data: put[0].id }); }
+    else if (put.length) { stack.length = 1; render(); }
+  } catch (e) { toast(e.message, 4500); }
+}
+function renderTransfer() {
+  const list = S.surveys();
+  $('transferBody').innerHTML = `<div class="card flat"><div class="step-k">On this device</div><h3>Send surveys</h3>
+      <p class="hint">Makes a file you can pass on by AirDrop, email, WhatsApp or iCloud Drive.</p>
+      ${list.length ? `<div class="pick-list">${list.map(s => `<label class="check"><input type="checkbox" value="${esc(s.id)}" checked><span><b>${esc(s.project.name || 'Untitled survey')}</b><small>${R.fmtDate(s.created)}</small></span></label>`).join('')}</div>
+      <button class="btn primary big wide mt" id="tSend">Send selected</button>` : '<p class="hint">No surveys saved on this device yet.</p>'}</div>
+    <div class="card flat"><div class="step-k">On the other device</div><h3>Open a survey file</h3>
+      <p class="hint">On your computer, open <b>${esc(location.host + location.pathname.replace(/index\.html$/, ''))}</b>, come to this page and choose the file. You can also drop it anywhere on the window.</p>
+      <button class="btn big wide" id="tOpen">Choose file</button></div>
+    <p class="hint">The file goes only where you send it. To bring your changes back to the phone, send the file from the computer the same way.</p>`;
+  if ($('tSend')) $('tSend').onclick = () => { const ids = [...$('transferBody').querySelectorAll('input:checked')].map(x => x.value); ids.length ? sendSurveys(list.filter(s => ids.includes(s.id))) : toast('Select at least one survey.'); };
+  $('tOpen').onclick = () => $('surveyFile').click();
+}
+$('surveyFile').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; await openSurveyFile(f); };
+window.addEventListener('dragover', e => { if ([...(e.dataTransfer?.types || [])].includes('Files')) { e.preventDefault(); document.body.classList.add('dropping'); } });
+window.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dropping'); });
+window.addEventListener('drop', e => { document.body.classList.remove('dropping'); if (e.dataTransfer?.files?.length) { e.preventDefault(); openSurveyFile(e.dataTransfer.files[0]); } });
 
 // ---------------- OFFLINE MAPS ----------------
 let mapOff, offAbort = null;
@@ -310,8 +394,8 @@ function endRun() {
 }
 // Keep the position dot in the visible part of the map (above the guidance sheet).
 function panAboveSheet(f) {
-  const sheetH = document.querySelector('#v-survey .sheet').offsetHeight;
-  const pt = mapSurvey.project([f.lat, f.lon]).add([0, sheetH / 2]);
+  const sh = document.querySelector('#v-survey .sheet'), side = innerWidth >= 900;      // on a computer the sheet is on the right
+  const pt = mapSurvey.project([f.lat, f.lon]).add(side ? [sh.offsetWidth / 2, 0] : [0, sh.offsetHeight / 2]);
   mapSurvey.panTo(mapSurvey.unproject(pt), { animate: true, duration: 0.5 });
 }
 $('btnFollow').onclick = () => { if (!run) return; run.follow = !run.follow; $('btnFollow').classList.toggle('on', run.follow); const f = GPS.lastFix(); if (run.follow && f) panAboveSheet(f); };
@@ -792,8 +876,12 @@ function renderResult(id, keepView = false) {
     const q = sc.stations[(i + 1) % sc.stations.length];
     if (sc.stations.length <= 40) L.marker([(p.lat + q.lat) / 2, (p.lon + q.lon) / 2], { icon: L.divIcon({ className: '', html: `<div class="len-label">${R.fmtDist(P.lines[i].length, cfg.distUnit)}</div>`, iconSize: null, iconAnchor: [24, 9] }), interactive: false }).addTo(lg);
   });
+  const fg = L.layerGroup().addTo(lg), drawF = () => drawFeatures(mapResult, fg, sc);
+  if (mapResult._df) mapResult.off('zoomend', mapResult._df);
+  mapResult._df = drawF; mapResult.on('zoomend', drawF);
   if (!keepView) mapResult.fitBounds(L.latLngBounds(ll), { padding: [40, 40] });
 
+  drawF();
   const prim = cfg.primaryArea, other = cfg.areaUnits.filter(u => u !== prim);
   const r95 = st => st.acc * G.ACC_TO_SIGMA * G.SIGMA_TO_R95;
   const medAcc = GPS.median(s.stations.map(x => x.acc));
@@ -833,6 +921,13 @@ function renderResult(id, keepView = false) {
     </div>
     ${notes}
     <div class="btn-grid mt"><button class="btn primary big span" id="rReport">View survey report (PDF)</button></div>
+
+    <h2 class="sec">Rooms, trees and slopes</h2>
+    <div class="card flat add-card">
+      ${s.features?.length ? `<div class="obj-list">${Object.entries(s.features.reduce((a, f) => (a[f.type] = (a[f.type] || 0) + 1, a), {})).map(([k, n]) => `<span>${iconSVG(k, 30)}${esc(typeOf({ type: k }).name)}${n > 1 ? ` × ${n}` : ''}</span>`).join('')}</div>`
+        : `<div class="add-pics">${['house', 'temple', 'toilet', 'coconut', 'banana', 'jack'].map(k => iconSVG(k, 44)).join('')}</div><p class="hint">Go back into the plot and mark houses, temples, washrooms, wells, trees and slopes on the plan.</p>`}
+      <button class="btn primary wide" id="rObj">${s.features?.length ? 'Add or change objects' : 'Add to the plan'}</button>
+    </div>
 
     <h2 class="sec">Tape measurements and tally</h2>
     <div class="card corr">
@@ -891,9 +986,11 @@ function renderResult(id, keepView = false) {
       <button class="btn span" data-x="geojson">GeoJSON (GIS)</button>
     </div>
     <h2 class="sec">Manage</h2>
-    <div class="btn-grid"><button class="btn" id="rEdit">Edit details</button><button class="btn danger" id="rDel">Delete survey</button></div>`;
+    <div class="btn-grid"><button class="btn span" id="rSend">Send to computer or phone</button><button class="btn" id="rEdit">Edit details</button><button class="btn danger" id="rDel">Delete survey</button></div>`;
   $('rReport').onclick = () => { if (!readForm()) return; S.saveSurvey(s); show('report', { data: s.id }); };
   $('rEdit').onclick = () => editDetails(s);
+  $('rObj').onclick = () => { if (!readForm()) return; S.saveSurvey(s); dragMode = false; show('objects', { data: s.id }); };
+  $('rSend').onclick = () => { if (!readForm()) return; S.saveSurvey(s); sendSurveys([S.getSurvey(s.id)]); };
   $('rDrag').onclick = () => { if (!readForm()) return; S.saveSurvey(s); dragMode = !dragMode; renderResult(id, true); if (dragMode) { toast('Drag a corner label to the exact boundary mark'); $('mapResult').scrollIntoView({ behavior: 'smooth' }); } };
   $('resultBody').querySelectorAll('[data-edit]').forEach(b => b.onclick = async () => {
     if (!readForm()) return;
@@ -1036,12 +1133,11 @@ async function renderSettings() {
     <p class="hint">India ≈ 0° to −1°; look up your area on a declination map if you use corner offsets far from India.</p>
     <label class="check"><input type="checkbox" id="sPractice" ${cfg.practice ? 'checked' : ''}> Practice mode on by default</label>
     <h2 class="sec">Backup</h2>
-    <p class="hint">Surveys are stored only on this phone. Export a backup file (to Files, iCloud Drive or email) regularly.</p>
-    <div class="btn-grid"><button class="btn" id="sExport">Export backup</button><button class="btn" id="sImport">Import backup</button></div>
-    <input type="file" id="sFile" accept=".json,application/json" hidden>
+    <p class="hint">Surveys are stored only on this device. Save a backup file (to Files, iCloud Drive or email) regularly.</p>
+    <div class="btn-grid"><button class="btn" id="sExport">Save backup</button><button class="btn" id="sImport">Open backup</button></div>
     <h2 class="sec">About</h2>
     <div class="card" style="font-size:14px;line-height:1.5">
-      <b>Land Survey ${APP_VERSION}</b><br>
+      <div class="row gap" style="margin-bottom:8px"><b style="flex:1">Land Survey ${APP_VERSION}</b><button class="btn sm" id="sUpdate" style="flex:0 0 auto">Check for update</button></div>
       GPS works without mobile network: the phone receives satellites directly. Without network, the first position can take 1–3 minutes.<br><br>
       Typical accuracy with an iPhone in open sky is 2–5 m per reading. Averaging at each corner and a closure check give the best results this hardware can deliver. For legal boundaries use a licensed surveyor with RTK equipment.<br><br>
       Storage used: ${est ? (est.usage / 1048576).toFixed(1) + ' MB' : 'unknown'}${est?.quota ? ` of ${(est.quota / 1073741824).toFixed(1)} GB` : ''}.<br>
@@ -1055,28 +1151,51 @@ async function renderSettings() {
   };
   $('settingsBody').querySelectorAll('input,select').forEach(el => el.addEventListener('change', save));
   $('sExport').onclick = async () => { const r = await X.shareFile({ name: `land-survey-backup-${S.newId()}.json`, type: 'application/json', data: S.exportBackup() }); if (r === 'downloaded') toast('Backup saved'); };
-  $('sImport').onclick = () => $('sFile').click();
-  $('sFile').onchange = async e => {
-    const file = e.target.files[0]; if (!file) return;
-    try { const n = S.importBackup(await file.text()); toast(`Imported ${n} survey${n === 1 ? '' : 's'}`); } catch (err) { toast(err.message); }
-    e.target.value = '';
-  };
+  $('sImport').onclick = () => $('surveyFile').click();
+  $('sUpdate').onclick = checkUpdate;
 }
 
 // ---------------- Boot ----------------
+// Updates: the service worker fetches a new version by itself; the round-arrow button checks at once and applies it.
+let swReg = null, updateReady = false, checking = false;
+const onHome = () => stack[stack.length - 1]?.name === 'home';
+const surveying = () => run && run.phase !== 'done';
+function markUpdate() { updateReady = true; $('btnUpdate').classList.add('new'); $('btnUpdate').setAttribute('aria-label', 'Update ready. Tap to update'); }
+async function checkUpdate() {
+  if (updateReady) return location.reload();
+  if (checking) return;
+  if (!swReg) return toast('Updates are not available in this browser. Reload the page instead.');
+  if (!navigator.onLine) return toast('No internet. Connect once to check for an update.');
+  checking = true; $('btnUpdate').classList.add('spin');
+  try {
+    await swReg.update();
+    const w = swReg.installing || swReg.waiting;
+    if (w) {
+      toast('Downloading the new version…', 20000);
+      await new Promise((ok, no) => { const t = setTimeout(() => no(new Error('slow')), 60000), f = () => { if (w.state === 'activated') { clearTimeout(t); ok(); } else if (w.state === 'redundant') { clearTimeout(t); no(new Error('failed')); } }; w.addEventListener('statechange', f); f(); });
+      return location.reload();
+    }
+    toast(`You have the latest version (${APP_VERSION}).`);
+  } catch { toast('Could not check for an update. Try again with a better connection.'); }
+  finally { checking = false; $('btnUpdate').classList.remove('spin'); }
+}
+$('btnUpdate').onclick = checkUpdate;
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').then(() => {
-    navigator.serviceWorker.ready.then(() => { if (stack[stack.length - 1]?.name === 'home') renderHome(); });
+  navigator.serviceWorker.register('sw.js').then(r => {
+    swReg = r;
+    navigator.serviceWorker.ready.then(() => { if (onHome()) renderHome(); });
   }).catch(e => console.warn('SW registration failed', e));
-  // A new version took over: reload straight away on the home screen, never in the middle of a survey.
+  // A new version took over: reload straight away on the home screen, never in the middle of work.
   const hadController = !!navigator.serviceWorker.controller;
-  let reloaded = false;
   navigator.serviceWorker.addEventListener('controllerchange', () => {
-    if (!hadController || reloaded) { if (stack[stack.length - 1]?.name === 'home') renderHome(); return; }
-    const reloadNow = () => { if (reloaded) return; reloaded = true; location.reload(); };
-    if (stack[stack.length - 1]?.name === 'home' && !run) { toast('App updated — reloading…'); setTimeout(reloadNow, 800); }
-    else toast('App update ready — it will apply next time you open the app.');
+    if (!hadController) { if (onHome()) renderHome(); return; }
+    if (checking) return;                        // checkUpdate reloads by itself
+    markUpdate();
+    if (onHome() && !surveying() && $('modal').hidden) { toast('App updated. Reloading…'); setTimeout(() => { if (onHome() && !surveying()) location.reload(); }, 800); }
   });
+  // A Home Screen app can stay open for days: look for a new version whenever it comes back to the front.
+  let lastCheck = Date.now();
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && navigator.onLine && swReg && Date.now() - lastCheck > 300000) { lastCheck = Date.now(); swReg.update().catch(() => {}); } });
 }
 window.addEventListener('online', () => stack[stack.length - 1]?.name === 'home' && renderHome());
 show('home');

@@ -38,15 +38,36 @@ export function exportBackup() {
   return JSON.stringify({ app: 'land-survey', version: 1, exported: new Date().toISOString(),
     settings: settings(), surveys: surveys() }, null, 1);
 }
-export function importBackup(text) {
-  const data = JSON.parse(text);
-  if (data.app !== 'land-survey' || !Array.isArray(data.surveys)) throw new Error('Not a Land Survey backup file.');
-  const all = surveys(), ids = new Set(all.map(s => s.id));
-  let added = 0;
-  data.surveys.forEach(s => { if (!ids.has(s.id)) { all.push(s); added++; } });
-  all.sort((a, b) => (b.created || 0) - (a.created || 0));
-  write(KEY_SURVEYS, all);
-  return added;
+// One survey (or all of them) as a file that opens on another phone or computer.
+export function exportSurveys(list) {
+  return JSON.stringify({ app: 'land-survey', version: 2, exported: new Date().toISOString(), surveys: list });
+}
+const num = v => typeof v === 'number' && Number.isFinite(v);
+function cleanSurvey(s) {
+  if (!s || typeof s !== 'object' || !/^[\w-]{1,60}$/.test(s.id) || !Array.isArray(s.stations) || !s.stations.every(p => p && num(p.lat) && num(p.lon))) return null;
+  s.project = s.project && typeof s.project === 'object' ? s.project : {};
+  s.stations.forEach(p => { p.id = String(p.id); if (!num(p.acc)) p.acc = 0; });
+  s.track = Array.isArray(s.track) ? s.track : [];
+  const pt = p => p && num(p.lat) && num(p.lon);
+  s.features = (Array.isArray(s.features) ? s.features : []).filter(f => f && /^\w{1,40}$/.test(f.id) && (Array.isArray(f.pts) ? f.pts.length > 1 && f.pts.every(pt) : pt(f)))
+    .map(f => { for (const k of ['w', 'l', 'd', 'rot', 'acc', 'fall']) if (k in f && !num(f[k])) delete f[k]; return f; });
+  return s;
+}
+// Reads a file and sorts its surveys into new ones, newer versions of ones already here, and ones to leave alone.
+export function readBackup(text) {
+  let data; try { data = JSON.parse(text); } catch { throw new Error('This is not a Land Survey file.'); }
+  if (data?.app !== 'land-survey' || !Array.isArray(data.surveys)) throw new Error('This is not a Land Survey file.');
+  const have = new Map(surveys().map(s => [s.id, s])), out = { fresh: [], newer: [], same: [], bad: 0 };
+  data.surveys.forEach(raw => {
+    const s = cleanSurvey(raw); if (!s) { out.bad++; return; }
+    const h = have.get(s.id);
+    (!h ? out.fresh : (s.updated || 0) > (h.updated || 0) ? out.newer : out.same).push(s);
+  });
+  return out;
+}
+export function putSurveys(list) {
+  const m = new Map(surveys().map(s => [s.id, s])); list.forEach(s => m.set(s.id, s));
+  write(KEY_SURVEYS, [...m.values()].sort((a, b) => (b.created || 0) - (a.created || 0)));
 }
 
 export async function requestPersistence() {

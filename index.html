@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Land Survey</title>
 <meta name="description" content="Offline GPS land survey: measure area and boundaries, topography, professional survey plan.">
-<meta name="theme-color" content="#14324f">
+<meta name="theme-color" content="#0f1f2e">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -22,6 +22,7 @@
     <svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
   </button>
   <h1 id="title">Land Survey</h1>
+  <button class="icon-btn upd" id="btnUpdate" aria-label="Check for update" title="Check for update"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4.2L3.5 9M4 13a8 8 0 0 0 14.3 4.2l2.2-2.2M3.5 4v5h5M20.5 20v-5h-5"/></svg></button>
   <div class="gps-pill" id="gpsPill" hidden><span class="dot"></span><span id="gpsText">GPS</span></div>
 </header>
 
@@ -31,19 +32,20 @@
     <div class="pad">
       <div class="hero">
         <div>
-          <div class="hero-k">GNSS boundary survey</div>
-          <div class="hero-t">Measure land area, boundaries &amp; terrain — works offline</div>
+          <div class="hero-k">GPS land survey</div>
+          <div class="hero-t">Measure your land, then draw what stands on it</div>
         </div>
-        <button class="btn primary big" id="btnNew">+ New survey</button>
+        <button class="btn primary big" id="btnNew">New survey</button>
+      </div>
+      <div class="tiles">
+        <button id="btnOffline"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4L3 6.5v13L9 17l6 2.5 6-2.5V4l-6 2.5L9 4zM9 4v13M15 6.5v13"/></svg><span>Offline maps</span></button>
+        <button id="btnTransfer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 8h13M13 4l4 4-4 4M20 16H7M11 12l-4 4 4 4"/></svg><span>Phone to computer</span></button>
+        <button id="btnSettings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg><span>Settings</span></button>
       </div>
       <div id="resumeCard"></div>
-      <div class="card readiness" id="readiness"></div>
       <h2 class="sec">Saved surveys</h2>
       <div id="surveyList"></div>
-      <div class="row gap mt">
-        <button class="btn" id="btnOffline">Offline maps</button>
-        <button class="btn" id="btnSettings">Settings</button>
-      </div>
+      <div class="card readiness" id="readiness"></div>
     </div>
   </section>
 
@@ -123,6 +125,19 @@
     </div>
   </section>
 
+  <!-- OBJECTS ON THE PLAN -->
+  <section class="view full" id="v-objects">
+    <div class="map" id="mapObjects"></div>
+    <div id="objGhost" hidden><div id="objGhostSym"></div><i></i></div>
+    <button class="fab" id="objLocate" title="Show my position" aria-label="Show my position">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5" fill="currentColor"/><circle cx="12" cy="12" r="8" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 1v4M12 19v4M1 12h4M19 12h4" stroke="currentColor" stroke-width="2"/></svg>
+    </button>
+    <div class="sheet" id="objSheet"></div>
+  </section>
+
+  <!-- MOVE SURVEYS -->
+  <section class="view" id="v-transfer"><div class="pad" id="transferBody"></div></section>
+
   <!-- REPORT -->
   <section class="view" id="v-report">
     <div class="report-bar no-print">
@@ -138,7 +153,8 @@
   </section>
 </main>
 
-<div class="toast" id="toast"></div>
+<input type="file" id="surveyFile" accept=".json,application/json" hidden>
+<div class="toast" id="toast" role="status"></div>
 <div class="modal" id="modal" hidden><div class="modal-card" id="modalCard"></div></div>
 
 <script src="vendor/leaflet/leaflet.js"></script>
