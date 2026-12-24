@@ -53,7 +53,7 @@ export function layoutPages(html, footLeft) {
 
 const clear = c => !c || c === 'transparent' || /^rgba\(.*, 0\)$/.test(c);
 const loadSVG = (svg, w, h) => new Promise((ok, no) => {
-  const c = svg.cloneNode(true); c.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); c.setAttribute('width', w); c.setAttribute('height', h); c.removeAttribute('class');
+  const c = svg.cloneNode(true); c.setAttribute('xmlns', 'http://www.w3.org/2000/svg'); c.setAttribute('width', w); c.setAttribute('height', h); c.removeAttribute('class'); c.querySelectorAll('image').forEach(i => i.remove());      // photos are drawn on their own: Safari leaves them out here
   const img = new Image(); img.onload = () => ok(img); img.onerror = () => no(new Error('A drawing could not be added to the PDF.'));
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(c));
 });
@@ -89,7 +89,9 @@ async function paint(page, ctx, k, words, links) {
     }
     if (e.tagName.toLowerCase() === 'svg') {
       e.querySelectorAll('[data-link]').forEach(n => { const r = link(n); words.push([n.dataset.text, r.left - o.left + 20, r.bottom - o.top - 10, 10]); });   // tap to open, copy as text
-      const img = await loadSVG(e, Math.round(b.width * k), Math.round(b.height * k)); ctx.drawImage(img, x, y, b.width, b.height); return;
+      const img = await loadSVG(e, Math.round(b.width * k), Math.round(b.height * k)); ctx.drawImage(img, x, y, b.width, b.height);
+      for (const i of e.querySelectorAll('image')) { const r = i.getBoundingClientRect(), pic = new Image(); pic.src = i.getAttribute('href'); await pic.decode(); ctx.save(); ctx.globalCompositeOperation = 'multiply'; ctx.drawImage(pic, r.left - o.left, r.top - o.top, r.width, r.height); ctx.restore(); }
+      return;
     }
     if (e !== page && !clear(cs.backgroundColor)) { ctx.fillStyle = cs.backgroundColor; ctx.fillRect(x, y, b.width, b.height); }
     const half = cs.borderCollapse === 'collapse' && /^(TD|TH)$/.test(e.tagName) ? .5 : 0;

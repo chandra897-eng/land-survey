@@ -2,7 +2,7 @@
 import * as G from './geo.js';
 import * as GPS from './gps.js';
 import * as F from './features.js';
-import { nextTo, nextName, nextNo, sideLine, facing, plotSketch, askNeighbours } from './beside.js';
+import { wind, nextTo, nextName, nextNo, sideLine, facing, plotSketch, askNeighbours } from './beside.js';
 import { CATS, TYPES, typeOf, drawSymbol, iconSVG, lettering, lookOf, lookFor, knownTree, ownTrees, treeKey } from './symbols.js';
 import { surveys } from './store.js';
 
@@ -12,7 +12,7 @@ const $ = id => document.getElementById(id);
 const FACES = [['N', 0], ['NE', 45], ['E', 90], ['SE', 135], ['S', 180], ['SW', 225], ['W', 270], ['NW', 315]];
 const LAYER = { gate: 3, steps: 2, path: 1, road: 1 };                      // what is drawn on top of what
 const ROUND_TAPE = ['rtank', 'well', 'gazebo'];                          // easier to tape around than across
-const BENDS = ['path', 'road', 'stream', 'trench'];                       // lines that may curve, and can be recorded by walking
+const BENDS = ['path', 'road', 'stream', 'trench', 'bund'];                       // lines that may curve, and can be recorded by walking
 const metresPerPx = (lat, z) => 156543.03392804097 * Math.cos(lat * Math.PI / 180) / 2 ** z;
 
 // Draws every object of a survey into a Leaflet layer group. Reused by the result map.
@@ -52,6 +52,7 @@ export function drawFeatures(map, group, survey, { selected, fmt, draggable = fa
         if (!wet || f.flow !== 0) { const all = F.linePts(f), len = F.lineLength(all); (wet ? [.33, .8] : [.97]).forEach(k => { const [p, q] = F.cut(all, len * k - Math.min(1, len * .03), len * k); if (!q) return;
           L.marker([q.lat, q.lon], { interactive: false, zIndexOffset: 100, icon: L.divIcon({ className: '', iconSize: [18, 18], html: `<svg width="18" height="18" viewBox="-11 -11 22 22" style="transform:rotate(${G.quickBearing(p, q)}deg)"><path d="M0 -8L7 7L0 3L-7 7Z" fill="${wet ? '#0d5f9c' : '#b3341e'}" stroke="#fff" stroke-width="1.6"/></svg>` }) }).addTo(group); }); }
       }
+      else if (f.type === 'bund') { add({ color: '#fff', weight: wide + 6, opacity: .8 }); add({ color: t.color, weight: wide + 3 }); add({ color: '#e7c48f', weight: Math.max(2, wide), dashArray: '7 5', lineCap: 'butt' }); }
       else if (f.type === 'gate') { add({ color: '#fff', weight: 9, lineCap: 'butt' }); add({ color: '#0b6b50', weight: 4, lineCap: 'butt' }); f.pts.forEach(p => L.circleMarker([p.lat, p.lon], { radius: 4.5, color: '#fff', weight: 1.5, fillColor: t.color, fillOpacity: 1, interactive: false }).addTo(group)); }
       else if (f.type === 'power') { add({ color: '#fff', weight: 5 }); add({ color: t.color, weight: 3, dashArray: '10 5' }); }
       else if (f.type === 'fence') { add({ color: '#fff', weight: 4 }); add({ color: t.color, weight: 3, dashArray: '2 7' }); }
@@ -93,7 +94,7 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
   const ringOf = () => G.outline(st).map(p => [p.lat, p.lon]);
   const find = id => s.features.find(f => f.id === id);
   const persist = () => save(s);
-  const accFt = m => `±${Math.max(1, Math.round(m / G.FT))} ft`, inFt = f => ['path', 'road', 'steps'].includes(f.type);      // paths and steps are always in feet
+  const accFt = m => `±${Math.max(1, Math.round(m / G.FT))} ft`, inFt = f => ['path', 'road', 'steps', 'bund'].includes(f.type);      // paths and steps are always in feet
   const WAY = f => f.type === 'path' || f.type === 'road', uid = () => 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   let trk = null;
 
@@ -179,7 +180,7 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
     if ($('oLines')) $('oLines').onchange = e => { list.forEach(f => { if (!f.gaps) return; if (e.target.checked) delete f.hideGaps; else f.hideGaps = true; }); persist(); redraw(); };
     sheet().querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { cat = b.dataset.cat; menu(); });
     sheet().querySelectorAll('[data-own]').forEach(b => b.onclick = () => { const t = treeOf(b.dataset.own); start(t.type, t.like); });
-    sheet().querySelectorAll('[data-type]').forEach(b => b.onclick = () => b.dataset.type === 'lawn' ? askGrass() : b.dataset.type === 'gate' ? addGate() : b.dataset.type === 'trench' ? trench() : ['path', 'road'].includes(b.dataset.type) ? addWay(b.dataset.type) : begin(b.dataset.type));
+    sheet().querySelectorAll('[data-type]').forEach(b => b.onclick = () => b.dataset.type === 'lawn' ? askGrass() : b.dataset.type === 'gate' ? addGate() : b.dataset.type === 'trench' ? trench() : b.dataset.type === 'bund' ? addBund() : ['path', 'road'].includes(b.dataset.type) ? addWay(b.dataset.type) : begin(b.dataset.type));
     sheet().querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { const f = find(b.dataset.pick); select(f.id); centreOn(f.pts ? f.pts[0] : F.centre(f, st)); });
     sheet().scrollTop = 0; centreOn(spot); redraw();
   }
@@ -292,8 +293,23 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
     if (a === 'walk') return walk(t, w > 0 ? w : undefined);
     start(t); if (w > 0) draft.w = w; toast('Begin where the path meets the land. Add a point at every bend; the line is drawn smooth.', 5000);
   }
-  function walk(type, w) {
-    mode = 'walk'; sel = null; draft = null; trk = { type, w, on: false, fixes: [], steps: [], line: L.polyline([], { color: '#ffd400', weight: 5, interactive: false }).addTo(map) };
+  // ---- A raised field edge (bund): too low for GPS or satellite heights, so it is marked and gets its height by tape ----
+  async function addBund() {
+    const a = await modal(`<h3>Raised field edge</h3><p>Mark the line from one end to the other, with a point at every bend. Mark each edge as a line of its own. The 3D view then lifts the ground there.</p>
+      <label>How high is it above the field?${lenInputs('bH', G.FT, 'ft')}</label><label>How wide is it?${lenInputs('bW', 2 * G.FT, 'ft')}</label><div class="warnbox" id="bMsg" hidden>Enter the height.</div>`,
+    [{ label: 'Walk along it', value: 'walk', check: bundOk }, { label: 'Mark it on the map', value: 'draw', cls: 'primary', check: bundOk }, { label: 'Cancel', value: null }]);
+    if (!a) return; const like = { rise: readTape('bH', 'ft'), w: readTape('bW', 'ft') || 2 * G.FT };
+    if (a === 'walk') walk('bund', like.w, like.rise); else { start('bund', like); draft.rise = like.rise; toast('Put the cross on one end of the raised edge. The satellite picture often shows it as a line.', 5000); }
+  }
+  const bundOk = () => { const ok = readTape('bH', 'ft') > 0; $('bMsg').hidden = ok; return ok; };
+  const highNames = f => { const p = F.linePts(f), b = G.quickBearing(p[0], p.at(-1)); return { l: wind(G.norm360(b - 90)).toLowerCase(), r: wind(G.norm360(b + 90)).toLowerCase() }; };
+  async function highSide(f) {
+    const n = highNames(f), a = await modal('<h3>Is the field higher on one side?</h3><p>On stepped land one field lies higher than the next. A simple raised edge has the same level on both sides.</p>',
+      [{ label: `Higher on the ${n.l} side`, value: 'l' }, { label: `Higher on the ${n.r} side`, value: 'r' }, { label: 'Same level on both sides', value: '', cls: 'primary' }]);
+    if (a) f.high = a; else delete f.high;
+  }
+  function walk(type, w, rise) {
+    mode = 'walk'; sel = null; draft = null; trk = { type, w, rise, on: false, fixes: [], steps: [], line: L.polyline([], { color: '#ffd400', weight: 5, interactive: false }).addTo(map) };
     startGps(); GPS.keepAwake(true); trk.off = GPS.onFix(f => { if (f) onWalk(f); }); walkSheet(); redraw();
   }
   function onWalk(f) {
@@ -314,7 +330,7 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
       <p class="hint" style="margin:10px 0 0">Hold the phone up in front of you and walk slowly. Under thick trees GPS can be out by 10 to 30 feet; you can drag any bend into place afterwards.</p>`;
     $('wX').onclick = async () => { if (trk.fixes.length > 3 && !await confirmBox('Throw away this walk?', 'The path you walked will not be saved.', 'Throw away', 'danger')) return; endWalk(); menu(); };
     $('wGo').onclick = () => { trk.on = !trk.on; if (trk.on && GPS.isSimulating()) GPS.simulator().walkLoop(); walkSheet(); };
-    if ($('wEnd')) $('wEnd').onclick = async () => { const T = trk; if (open && !await stairsEnd()) return; if (trk !== T) return; const f = saveWalk(); if (!f) return; persist(); await askSteps(f); persist(); select(f.id); fit(f.pts); };
+    if ($('wEnd')) $('wEnd').onclick = async () => { const T = trk; if (open && !await stairsEnd()) return; if (trk !== T) return; const f = saveWalk(); if (!f) return; persist(); if (f.type === 'bund') await highSide(f); else await askSteps(f); persist(); select(f.id); fit(f.pts); };
     if ($('wStep')) $('wStep').onclick = () => { const i = Math.max(0, trk.fixes.length - 1); if (open) return stairsEnd(); trk.steps.push({ i }); walkSheet(); };
   }
   // At the last step: how many there were and which way they went, while it is still fresh
@@ -332,8 +348,8 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
   let flights = [];
   function saveWalk() {
     const T = trk; if (T.fixes.length < 3 || F.lineLength(T.fixes) < 3) { toast('Walk a little further first.'); return null; }
-    const c = F.cleanWalk(T.fixes), f = { id: uid(), type: T.type, src: 'walk', smooth: true, acc: +GPS.median(T.fixes.map(x => x.acc)).toFixed(1), pts: c.pts }; if (T.w) f.w = T.w;
-    const r = BENDS.includes(T.type) && T.type !== 'trench' && T.type !== 'stream' ? F.joinLand(f, st, 10) : null;
+    const c = F.cleanWalk(T.fixes), f = { id: uid(), type: T.type, src: 'walk', smooth: true, acc: +GPS.median(T.fixes.map(x => x.acc)).toFixed(1), pts: c.pts }; if (T.w) f.w = T.w; if (T.rise) f.rise = T.rise;
+    const r = BENDS.includes(T.type) && !['trench', 'stream', 'bund'].includes(T.type) ? F.joinLand(f, st, 10) : null;
     s.features.push(f); const len = F.lineLength(F.linePts(f));
     flights = T.steps.map(x => { let a = c.share[x.i], b = c.share[x.j ?? T.fixes.length - 1]; if (r === 'turned') [a, b] = [1 - b, 1 - a]; 
       // Taped, or as walked. Where the GPS did not notice the walk, one foot for each step.
@@ -466,7 +482,7 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
   }
   async function commit(join = false) { stopRec(); const f = draft; if (f.pts && !f.host) tidy(f, join);
     if (f.host) { const h = find(f.host), more = f.pts.slice(1); if (h && more.length) { if (f.end === 'post') h.post = more; else h.pre = more.reverse(); F.settle(s.features, st); persist(); } return select(f.host); }
-    if (WAY(f) && !f.from && !f.closed) F.joinLand(f, st, .5); if (f.type === 'mark' && !F.fitRect(f.pts)) return toast('These corners lie on one line. Undo one and mark it again.', 4000); draft = null; const g = named(f); s.features.push(g); persist(); select(g.id); if (WAY(g)) { await anyStairs(g); F.settle(s.features, st); persist(); return select(g.id); } ask(g); }
+    if (WAY(f) && !f.from && !f.closed) F.joinLand(f, st, .5); if (f.type === 'mark' && !F.fitRect(f.pts)) return toast('These corners lie on one line. Undo one and mark it again.', 4000); draft = null; const g = named(f); s.features.push(g); persist(); select(g.id); if (g.type === 'bund') { await highSide(g); persist(); return select(g.id); } if (WAY(g)) { await anyStairs(g); F.settle(s.features, st); persist(); return select(g.id); } ask(g); }
   // An outline marked for a known use becomes that object at once.
   const named = f => { const as = f.as; delete f.as; return f.type === 'mark' && TYPES[as] && F.retype(f, as, st) || f; };
 
@@ -626,6 +642,7 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
       : t.geom === 'round' ? `<label>${t.size || 'Width of the leaves (spread)'}${lenInputs('eW', F.dims(f).w)}</label>${ROUND_TAPE.includes(f.type) ? `<label>Or tape around it${lenInputs('eC', F.dims(f).w * Math.PI)}</label>` : ''}`
       : t.w ? `<label>Width of the ${t.name.toLowerCase()}, if measured${lenInputs('eW', f.w, lu)}</label>${f.type === 'steps' && !f.of ? `<div class="tie even"><label>How many steps<input id="eSn" type="number" inputmode="numeric" min="0" value="${f.n || ''}"></label><label>Height of one${lenInputs('eSr', f.rise, lu)}</label></div>` : ''}
         ${BENDS.includes(f.type) && !f.along && f.pts.length > 2 ? `<label class="check"><input type="checkbox" id="eSm" ${f.smooth ? 'checked' : ''}> Draw the bends smooth</label>` : ''}
+        ${f.type === 'bund' ? `<label>Height above the field${lenInputs('eSr', f.rise, 'ft')}</label><label>Which side is higher?<select id="eHi"><option value="">Same level on both sides</option>${Object.entries(highNames(f)).map(([k, n]) => `<option value="${k}" ${f.high === k ? 'selected' : ''}>The ${n} side</option>`).join('')}</select></label>` : ''}
         ${WAY(f) ? '<button class="btn primary wide" id="eSteps">Add steps on this path</button>' : f.of && find(f.of.id) ? '<button class="btn primary wide" id="eSteps">Change place or number</button>' : ''}
         ${f.along ? `<div class="btn-grid"><button class="btn primary span" id="eTr">Change corners, depth or flow</button>${['pre', 'post'].map(k => f[k]?.length ? `<button class="btn" data-less="${k}">Remove the part past ${esc(k === 'pre' ? f.along.a : f.along.b)}</button>` : `<button class="btn" data-on="${k}">It goes on past ${esc(k === 'pre' ? f.along.a : f.along.b)}</button>`).join('')}</div>` : f.type === 'trench' ? '<button class="btn wide" id="eFl">Turn the flow around</button>' : ''}`
       : f.type === 'gate' ? '<div class="btn-grid"><button class="btn primary" id="eGate">Change place or width</button><button class="btn" id="eWay">Add road or path to it</button></div>'
@@ -663,6 +680,7 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
       len('eW', v => { if (v > 0) { f.d = v; delete f.marked; other('eC', v * Math.PI); } }); len('eC', v => { if (v > 0) { f.d = v / Math.PI; delete f.marked; other('eW', f.d); } }); }
     else if (t.w) { len('eW', v => { if (v > 0) f.w = v; else delete f.w; F.settle(s.features, st); }); len('eSr', v => { if (v > 0) f.rise = v; else delete f.rise; }); if ($('eSn')) $('eSn').onchange = e => { const v = Math.round(+e.target.value); upd(() => { if (v > 0) f.n = v; else delete f.n; }); }; }
     else if (f.type === 'slope') len('eF', v => { f.fall = v; });
+    if ($('eHi')) $('eHi').onchange = e => { if (e.target.value) f.high = e.target.value; else delete f.high; persist(); redraw(); };
     if ($('eAbc')) $('eAbc').onclick = () => measure(f);
     if ($('eGate')) $('eGate').onclick = async () => { const g = await gateDialog(f.on, f.name); if (g) { f.on = g.on; if (g.name) f.name = g.name; else delete f.name; F.settle(s.features, st); upd(() => {}); centreOn(F.middle(f.pts)); } };
     if ($('eSm')) $('eSm').onchange = e => upd(() => { if (e.target.checked) f.smooth = true; else delete f.smooth; F.settle(s.features, st); });
@@ -678,7 +696,7 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
     if ($('eRev')) $('eRev').onclick = () => upd(() => f.pts.reverse());
     if ($('eJoin')) $('eJoin').onclick = () => upd(() => { if (f.closed) delete f.closed; else tidy(f, true); });
     if ($('eAs')) $('eAs').onclick = () => choose(id);
-    $('eMore').onclick = () => { if (f.type === 'gate') return addGate(); if (f.type === 'trench') return trench(); if (WAY(f)) return addWay(f.type); const { w, l, rot, d, shape } = f; start(f.type, JSON.parse(JSON.stringify({ w, l, rot, d, shape, ...(f.look >= 0 ? { name: f.name, look: f.look } : {}) }))); };
+    $('eMore').onclick = () => { if (f.type === 'gate') return addGate(); if (f.type === 'trench') return trench(); if (f.type === 'bund') { const { w, rise } = f; start('bund', { w }); draft.rise = rise; return; } if (WAY(f)) return addWay(f.type); const { w, l, rot, d, shape } = f; start(f.type, JSON.parse(JSON.stringify({ w, l, rot, d, shape, ...(f.look >= 0 ? { name: f.name, look: f.look } : {}) }))); };
     $('eDel').onclick = async () => { if (!await confirmBox('Delete this object?', `${esc(f.name || t.name)}${s.features.some(x => x.of?.id === id) ? ' and the steps on it' : ''} will be removed from the plan.`, 'Delete', 'danger')) return; s.features = s.features.filter(x => x.id !== id && x.of?.id !== id); F.settle(s.features, st); persist(); menu(); };
     sheet().scrollTop = 0; centreOn(spot); redraw();
   }
@@ -708,7 +726,7 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
         $('objLocate').onclick = () => { startGps(); const f = recent.at(-1); if (f) centreOn(f, Math.max(19, map.getZoom())); else toast('Finding your position…'); };
       }
       map.setView(ringOf()[0], 18, { animate: false }); map.invalidateSize({ animate: false }); menu(); fit(); redraw();
-      ({ way: () => addWay(), trench: () => trench(), next: neighbours })[todo]?.();
+      ({ way: () => addWay(), trench: () => trench(), bund: () => addBund(), next: neighbours })[todo]?.();
     },
     close() { stopRec(); if (trk) { if (trk.fixes.length > 4) { trk.steps.forEach(x => { x.j ??= trk.fixes.length - 1; }); const f = saveWalk(); if (f) flights.forEach(x => s.features.push(flight(f, x))); flights = []; F.settle(s.features, st); persist(); } else endWalk(); }
       if (mode === 'place' && draft?.host) { if (draft.pts.length > 1) commit(); }

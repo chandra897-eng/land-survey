@@ -163,6 +163,17 @@ that shows all of it.
 
 Under thick trees GPS can be out by several metres. Drag the round handles to correct a bend.
 
+### Raised field edges and the 3D view
+
+Under **Topography** the land stands as a block: satellite picture on the ground, cut earth at the sides, the boundary, buildings, trees and
+the neighbours' names. Drag to turn it, pinch to zoom, **Full screen** for a large view. The PDF gets a **Topographic view** sheet; untick
+**Add a sheet with the 3D view** above the report to leave it out.
+
+The ground comes from a public elevation model with points many metres apart, so an edge of 1 or 2 feet between two fields is not in it, and GPS
+cannot measure it either. Tap **Mark a raised field edge**, enter its height and width by tape, and mark it from end to end with a point at
+every bend, or walk along it. Then say whether the field is higher on one side. The edge is drawn on the plan with short strokes pointing
+down, and stands up in the 3D view. Low edges are drawn higher than the rest so that they can be seen; the note under the view says how much.
+
 ### Water trench
 
 **Around the land → Add water trench.** Choose the two corners it runs between, for example A to D, which way round, its width and

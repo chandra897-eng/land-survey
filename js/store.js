@@ -63,7 +63,7 @@ function cleanFence(f, n, inner = false) {
 function cleanLine(f, pt) {
   const id = v => typeof v === 'string' && v.length < 41, d = v => num(v) && v >= 0;
   for (const k of ['n', 'rise', 'deep']) if (k in f && !(num(f[k]) && f[k] >= 0 && f[k] < 1e5)) delete f[k];
-  if (f.smooth !== true) delete f.smooth;
+  if (f.smooth !== true) delete f.smooth; if (f.type !== 'bund' || !['l', 'r'].includes(f.high)) delete f.high;
   if (![1, 0, -1].includes(f.flow)) delete f.flow;
   if (f.along && !(id(f.along.a) && id(f.along.b) && ['out', 'in', 'on'].includes(f.along.where))) delete f.along;
   if (f.meet && !(id(f.meet.a) && d(f.meet.at))) delete f.meet;

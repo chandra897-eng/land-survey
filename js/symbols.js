@@ -47,6 +47,7 @@ export const TYPES = {
   crop:    { cat: 'tree', geom: 'rect', name: 'Vegetable bed', w: 6.096, l: 6.096 },
   gate:    { cat: 'land', geom: 'line', name: 'Gate', color: '#1f2a36', max: 2 },
   slope:   { cat: 'land', geom: 'line', name: 'Slope', color: '#b3541e', max: 2 },
+  bund:    { cat: 'land', geom: 'line', name: 'Raised field edge', color: '#7a4f22', w: 0.6096 },
   road:    { cat: 'land', geom: 'line', name: 'Road', color: '#59636e', w: 3.6576 },
   path:    { cat: 'land', geom: 'line', name: 'Footpath', color: '#a58f6f', w: 1.2192 },
   steps:   { cat: 'land', geom: 'line', name: 'Steps', color: '#59626b', w: 1.2192 },
@@ -335,7 +336,7 @@ export const roundInner = type => type.startsWith('own:') ? own(type) : (ROUND[t
 
 // Line work in sheet units. pts = [[x,y],...], u = pen size (1 = 1 mm on the plan).
 // Widths of the drawn lines, in units of u, so that a line can be drawn at its real width
-export const LINE_W = { road: 2.8, path: 1.9, trench: 2.2, steps: 2.4 };
+export const LINE_W = { road: 2.8, path: 1.9, trench: 2.2, steps: 2.4, bund: 1.3 };
 export function lineSVG(type, pts, u = 1, flow = 1) {
   const c = TYPES[type].color, d = 'M' + P(pts), cap = 'stroke-linecap="round"';
   const S = (w, col = c, x = '') => `<path d="${d}" fill="none" stroke="${col}" stroke-width="${n2(w * u)}" stroke-linejoin="round" ${x}/>`;
@@ -350,6 +351,10 @@ export function lineSVG(type, pts, u = 1, flow = 1) {
   if (type === 'steps') {          // treads across the way, arrow pointing down
     const b = pts.at(-1), a = pts.at(-2) || b, L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, x = (b[0] - a[0]) / L, y = (b[1] - a[1]) / L, h = 1.5 * u, Q = (f, t) => [b[0] - x * f - y * t, b[1] - y * f + x * t];
     return S(2.4) + S(2, '#eceff1') + S(2, c, `stroke-dasharray="${n2(.2 * u)} ${n2(.7 * u)}"`) + S(.3, '#b3341e') + `<path d="M${P([b, Q(h, h * .5), Q(h, -h * .5)])}Z" fill="#b3341e"/>`;
+  }
+  if (type === 'bund') {           // earth ridge; the short strokes point down: to both sides, or to the lower side only (flow 1: left is higher, -1: right)
+    const tick = (q, s2, i) => `<path transform="translate(${n2(q[0])} ${n2(q[1])}) rotate(${n2(q[2])}) scale(${n2(u)})" d="M0 ${n2(.6 * s2)}V${n2((i % 2 ? 1.2 : 1.9) * s2)}" stroke="${c}" stroke-width=".28"/>`;
+    return at(1.1 * u).map((q, i) => (flow >= 0 ? tick(q, 1, i) : '') + (flow <= 0 ? tick(q, -1, i) : '')).join('') + S(1.3, c, cap) + S(.75, '#d8b07a', cap);
   }
   if (type === 'culvert') return S(2.6) + S(1.7, '#d9cdb8') + S(.25, c, `stroke-dasharray="${n2(.3 * u)} ${n2(.9 * u)}"`);
   if (type === 'gate') {           // the opening in the boundary, its two pillars and two leaves standing open
@@ -385,8 +390,10 @@ export function iconSVG(type, px = 44) {
   else if (t.geom === 'round') v = roundInner(type);
   else if (type === 'lawn' || type === 'mark') v = areaSVG(type, [[-42, -20], [-10, -38], [38, -30], [42, 22], [4, 38], [-36, 28]], 7);
   else if (t.geom === 'poly') v = `<path d="M-38 -14Q-20 -42 10 -34T42 4T8 34T-34 20Z" fill="${t.fill}" stroke="${t.color}" stroke-width="5"/>`;
-  else v = lineSVG(type, type === 'slope' ? [[-36, -30], [36, 30]] : type === 'trench' ? [[-46, 14], [-22, -6], [4, 4], [24, 8], [46, -10]] : type === 'stream' ? [[-42, 12], [-24, -8], [-4, 6], [16, 10], [42, -14]] : type === 'path' ? [[-40, 24], [-12, 10], [10, -8], [40, -22]] : type === 'gate' ? [[-34, -10], [34, -10]] : [[-46, 0], [46, 0]], { slope: 11, fence: 13, wall: 20, power: 11, gate: 9, trench: 15, steps: 17 }[type] || 10);
+  else v = lineSVG(type, type === 'slope' ? [[-36, -30], [36, 30]] : type === 'trench' ? [[-46, 14], [-22, -6], [4, 4], [24, 8], [46, -10]] : type === 'stream' ? [[-42, 12], [-24, -8], [-4, 6], [16, 10], [42, -14]] : type === 'path' ? [[-40, 24], [-12, 10], [10, -8], [40, -22]] : type === 'bund' ? [[-40, 18], [-16, 0], [12, -6], [40, 6]] : type === 'gate' ? [[-34, -10], [34, -10]] : [[-46, 0], [46, 0]], { slope: 11, fence: 13, wall: 20, power: 11, gate: 9, trench: 15, steps: 17, bund: 13 }[type] || 10, type === 'bund' ? 0 : 1);
   return `<svg class="sym" width="${px}" height="${px}" viewBox="-50 -50 100 100" aria-hidden="true">${v}</svg>`;
 }
 // Every object is named on the map in the app; the printed plan has a legend instead.
-export const lettering = f => f.name || { room: 'Room', shed: 'Shed', coconut: 'Coconut', areca: 'Areca', palmyra: 'Palmyra', jack: 'Jackfruit', mango: 'Mango', banana: 'Banana', tree: 'Tree', shrub: 'Plant', flower: 'Flowers', stream: 'Stream', garden: 'Garden', well: 'Well', pole: 'Pole', path: 'Path', wall: 'Wall', neem: 'Neem', teak: 'Teak', cashew: 'Cashew', ficus: 'Ficus', coffee: 'Coffee', pepper: 'Pepper', septic: 'Septic', cattle: 'Cattle', light: 'Light', trench: 'Water trench', steps: 'Steps', stone: 'Stone', culvert: 'Culvert' }[f.type] || typeOf(f).name;
+export const lettering = f => f.name || { room: 'Room', shed: 'Shed', coconut: 'Coconut', areca: 'Areca', palmyra: 'Palmyra', jack: 'Jackfruit', mango: 'Mango', banana: 'Banana', tree: 'Tree', shrub: 'Plant', flower: 'Flowers', stream: 'Stream', garden: 'Garden', well: 'Well', pole: 'Pole', path: 'Path', wall: 'Wall', neem: 'Neem', teak: 'Teak', cashew: 'Cashew', ficus: 'Ficus', coffee: 'Coffee', pepper: 'Pepper', septic: 'Septic', cattle: 'Cattle', light: 'Light', trench: 'Water trench', steps: 'Steps', stone: 'Stone', bund: 'Field edge', culvert: 'Culvert' }[f.type] || typeOf(f).name;
+// Which side of a raised edge is higher, seen along the way it was drawn: 1 left, -1 right, 0 neither
+export const highOf = f => f.high === 'l' ? 1 : f.high === 'r' ? -1 : 0;

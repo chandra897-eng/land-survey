@@ -1,7 +1,7 @@
 // Survey report: A4 boundary plan (SVG, drawn to scale on the UTM grid) + coordinate & line schedules.
 import { offsetLatLon, AREA_UNITS, FT, fmtBearing, fmtAngle, fmtLatLonDMS, fmtNum, toUTM, quickDist, ACC_TO_SIGMA, SIGMA_TO_R95, dms, outline } from './geo.js';
 import { letter, describe, isInside } from './features.js';
-import { LINE_W, drawSymbol, iconSVG, lineSVG, areaSVG, groundSVG, lookOf, treeKey } from './symbols.js';
+import { LINE_W, drawSymbol, iconSVG, lineSVG, areaSVG, groundSVG, lookOf, treeKey, highOf } from './symbols.js';
 import { nextTo, nextName, nextNo, sideLine, fourSides, sideWords } from './beside.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -133,7 +133,7 @@ function planSVG(survey, P, terrain, cfg, Ad, detail, band = 0) {         // det
     const no = objs.indexOf(o) + 1, f = o.f;
     if (o.pts) {
       const q = o.pts.map(xy), xs = q.map(p => p[0]), ys = q.map(p => p[1]);
-      if (o.t.geom === 'poly') s += areaSVG(f.type, q); else s += o.wide ? lineSVG(f.type, q, Math.max(.45, o.wide * k / LINE_W[f.type]), f.flow ?? 1) : lineSVG(f.type, q);
+      if (o.t.geom === 'poly') s += areaSVG(f.type, q); else s += o.wide ? lineSVG(f.type, q, Math.max(.45, o.wide * k / LINE_W[f.type]), f.type === 'bund' ? highOf(f) : f.flow ?? 1) : lineSVG(f.type, q);
       const mid = o.t.geom === 'poly' ? [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2] : (() => { const i = Math.floor((q.length - 1) / 2); return [(q[i][0] + q[i + 1][0]) / 2, (q[i][1] + q[i + 1][1]) / 2]; })();
       const own = o.t.geom === 'poly' ? [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] : null;
       if (o.t.geom === 'line') {                              // a road may run off the sheet: name it on the part that is drawn
@@ -443,6 +443,17 @@ const TOP = { path: 1, road: 1, steps: 2, gate: 3 };                   // drawn 
 // ---------- Schedules ----------
 const medianAcc = st => { const a = st.map(x => x.acc).sort((p, q) => p - q); return a.length ? a[Math.floor(a.length / 2)] : 0; };
 
+function viewSVG(survey, terrain, v) {
+  const W = 172, H = 240, w = 164, h = w * v.h / v.w, y = 24, t = terrain.stats, edges = describe(survey).filter(o => o.f.type === 'bund'), rows = [['Highest ground in the plot', `${fmtNum(t.max, 1)} m above sea level`], ['Lowest ground in the plot', `${fmtNum(t.min, 1)} m above sea level`], ['Difference in height', `${fmtNum(t.max - t.min, 1)} m (${fmtTape(t.max - t.min)})`], ['Average slope', `${fmtNum(t.slopeMean, 1)} %`],
+    ...(edges.length ? [['Raised field edges', `${edges.length}, ${[...new Set(edges.map(o => fmtTape(o.high)))].slice(0, 3).join(' / ')} high, ${fmtTape(edges.reduce((a, o) => a + o.length, 0))} long in all`]] : []), ['Heights in the picture', `${v.ex > 1 ? `Drawn ${v.ex} times larger` : 'True to scale'}${v.edge ? `; field edges ${v.edge} times` : ''}`]], top = y + h + 9, rh = 9;
+  return `<svg class="plan-svg" viewBox="0 0 ${W} ${H}" xmlns="http://www.w3.org/2000/svg" font-family="Helvetica, Arial, sans-serif"><rect x=".5" y=".5" width="${W - 1}" height="${H - 1}" fill="#fff" stroke="#000" stroke-width=".7"/><line x1=".5" y1="13.5" x2="${W - .5}" y2="13.5" stroke="#000" stroke-width=".35"/>
+    <text x="4" y="6.3" font-size="4.4" font-weight="700" letter-spacing=".25">TOPOGRAPHIC VIEW</text><text x="4" y="11" font-size="2.5" fill="#334">The land and its surroundings in 3D · ${esc(truncate(survey.project.name || 'Untitled parcel', 50))}</text><text x="${W - 4}" y="6.6" font-size="3" font-weight="700" text-anchor="end">${esc(drawingNo(survey))}</text><text x="${W - 4}" y="11" font-size="2.5" text-anchor="end" fill="#334">Not to scale</text>
+    <image href="${v.url}" x="4" y="${y - 4}" width="${w}" height="${h}"/>
+    ${rows.map(([a, b], i) => `<rect x="9" y="${top + i * rh}" width="${W - 18}" height="${rh}" fill="${i % 2 ? '#fff' : '#f2f6fa'}" stroke="#8a97a5" stroke-width=".2"/><text x="12" y="${top + i * rh + 5.6}" font-size="2.7" fill="#334">${esc(a)}</text><text x="72" y="${top + i * rh + 5.6}" font-size="2.7" font-weight="700">${esc(b)}</text>`).join('')}
+    <text x="9" y="${top + rows.length * rh + 5}" font-size="2.1" fill="#334">Red line: surveyed boundary. Ground heights come from a public elevation model and are indicative only.${edges.length ? ' Field edges are as marked and measured on site.' : ''}</text>
+    <text x="9" y="${top + rows.length * rh + 8.6}" font-size="2.1" fill="#334">${v.hasPhoto ? 'Ground picture: Esri, Maxar, Earthstar Geographics.' : ''}</text>${survey.practice ? watermarkSVG(W, H) : ''}</svg>`;
+}
+
 export function buildReport(survey, P, terrain, cfg, Ad) {
   const work = cfg.copy === 'working', taped = sidesTaped(survey), loc = plotLocation(survey.stations);
   const { svg, denom } = planSVG(survey, P, terrain, cfg, Ad);
@@ -456,7 +467,7 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
     if (d.denom <= denom * 0.8) sheet2 = d;                 // only when it really shows more
   }
   // The way to the land and water that run off the main sheet get a sheet of their own, which shows all of them
-  let sheetWay = null; const ways = objs.filter(o => o.t.geom === 'line' && o.wide);
+  let sheetWay = null; const ways = objs.filter(o => o.t.geom === 'line' && o.wide && o.f.type !== 'bund');
   if (ways.length) {
     const off = ways.flatMap(o => o.pts.map(U)).some(u => !P.ringUtm.length || Math.abs(u.E - midE) * 1000 / denom > 76 || Math.abs(u.N - midN) * 1000 / denom > 68);
     if (off) { const pts = [...P.ringUtm, ...ways.flatMap(o => o.pts.map(U))]; pts.way = true; pts.nos = objs.map((_, i) => i + 1); pts.no = sheet2 ? 3 : 2; sheetWay = planSVG(survey, P, terrain, cfg, Ad, pts); }
@@ -473,7 +484,9 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
 
   const head = (title) => `<div class="sch-head"><div><b>${esc(title)}</b><span>${esc(survey.project.name || 'Untitled parcel')}</span></div><div>${drawingNo(survey)}</div></div>`;
 
-  let h = `<div class="page plan-page">${svg}</div>${sheet2 ? `<div class="page plan-page">${sheet2.svg}</div>` : ''}${sheetWay ? `<div class="page plan-page">${sheetWay.svg}</div>` : ''}`;
+  // The land as a block, on a sheet of its own
+  const v3 = cfg.view, viewSheet = v3 ? `<div class="page plan-page">${viewSVG(survey, terrain, v3)}</div>` : '';
+  let h = `<div class="page plan-page">${svg}</div>${sheet2 ? `<div class="page plan-page">${sheet2.svg}</div>` : ''}${sheetWay ? `<div class="page plan-page">${sheetWay.svg}</div>` : ''}${viewSheet}`;
   h += `<div class="page sched">${survey.practice ? '<div class="wm">PRACTICE · SIMULATED GPS</div>' : ''}`;
   h += head('SURVEY SCHEDULES');
 
@@ -568,7 +581,7 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
     const size = o => o.t.geom === 'rect' ? `${fmtTape(o.w)} × ${fmtTape(o.l)}<small>${fmtNum(o.w, 2)} × ${fmtNum(o.l, 2)} m · ${fmtNum(o.area / FT ** 2, 0)} sq ft${o.f.marked?.w || o.f.marked?.l ? ' · from marked corners' : ''}</small>`
       : o.t.geom === 'round' ? `${fmtTape(o.w)} ${o.t.cat === 'tree' ? 'spread' : 'across'}<small>${fmtNum(o.w, 2)} m</small>`
       : o.t.geom === 'poly' ? `${fmtNum(o.area / FT ** 2, 0)} sq ft<small>${fmtNum(o.area, 1)} m²</small>`
-      : o.side ? `${fmtTape(o.length)} wide<small>${fmtNum(o.length, 2)} m</small>` : `${o.f.type === 'steps' && o.f.n ? `${o.f.n} steps, ` : ''}${o.wide && o.f.w ? `${fmtTape(o.f.w)} wide, ` : ''}${o.f.deep ? `${fmtTape(o.f.deep)} deep, ` : ''}${fmtTape(o.length)} long<small>${['path', 'road', 'steps'].includes(o.f.type) ? (o.drop ? `${fmtTape(o.drop)} high in all` : '') : `${fmtNum(o.length, 2)} m`}${o.grade ? ` · fall ${fmtNum(o.f.fall, 2)} m, ${fmtNum(o.grade, 1)}%` : f0(o)}</small>`;
+      : o.side ? `${fmtTape(o.length)} wide<small>${fmtNum(o.length, 2)} m</small>` : `${o.f.type === 'steps' && o.f.n ? `${o.f.n} steps, ` : ''}${o.high ? `${fmtTape(o.high)} high, ` : ''}${o.wide && o.f.w ? `${fmtTape(o.f.w)} wide, ` : ''}${o.f.deep ? `${fmtTape(o.f.deep)} deep, ` : ''}${fmtTape(o.length)} long<small>${['path', 'road', 'steps'].includes(o.f.type) ? (o.drop ? `${fmtTape(o.drop)} high in all` : '') : `${fmtNum(o.length, 2)} m`}${o.grade ? ` · fall ${fmtNum(o.f.fall, 2)} m, ${fmtNum(o.grade, 1)}%` : f0(o)}</small>`;
     const f0 = o => o.f.type === 'slope' ? ' · fall not measured' : '';
     const how = (f, gs) => f.gaps ? (gs?.length ? `Tape to side${new Set(gs.map(g => g.a)).size > 1 ? 's' : ''} ${[...new Set(gs.map(g => g.side))].map(esc).join(' and ')}` : 'Tape to boundary') : !work ? (f.tie ? `Tape from ${esc(f.tie.a)} and ${esc(f.tie.b)}` : f.src === 'gps' ? 'GNSS' : 'Site image') : f.tie ? `Tape from ${esc(f.tie.a)} (${fmtTape(f.tie.da)}) and ${esc(f.tie.b)} (${fmtTape(f.tie.db)})` : f.src === 'gps' ? `GPS, ±${fmtNum(f.acc || 0, 1)} m` : 'On satellite image';
     const roof = objs.filter(o => o.building);

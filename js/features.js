@@ -325,6 +325,7 @@ export function describe(survey) {
       if (t.w) o.wide = f.w || t.w;
       if (f.along) o.along = f.along.rev ? `${f.along.b}–${f.along.a}` : `${f.along.a}–${f.along.b}`;
       if (f.meet) { const k = survey.stations.findIndex(s => s.id === f.meet.a); if (k >= 0) o.meets = `${f.meet.a}–${survey.stations[(k + 1) % survey.stations.length].id}`; }
+      if (f.type === 'bund') o.high = f.rise > 0 ? f.rise : .3048;
       if (f.type === 'steps' && f.n > 0 && f.rise > 0) o.drop = f.n * f.rise;
       if (f.type === 'slope' && f.fall > 0) o.grade = f.fall / o.length * 100;
     } else {

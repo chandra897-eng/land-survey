@@ -8,13 +8,14 @@ import * as GPS from './gps.js';
 import * as S from './store.js';
 import * as OFF from './offline.js';
 import * as T from './terrain.js';
+import { buildBlock, createBlock, blockPicture, bestScale, edgeScale } from './block3d.js';
 import * as R from './report.js';
 import * as X from './export.js';
 import * as A from './adjust.js';
 import { createObjectsUI, drawFeatures } from './objects-ui.js';
 import { iconSVG, typeOf, lookOf } from './symbols.js';
 
-const APP_VERSION = '1.13.1';
+const APP_VERSION = '1.14.0';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let cfg = S.settings();
@@ -48,6 +49,7 @@ function show(name, { title, replace = false, data } = {}) {
   render();
 }
 function render() {
+  document.body.style.overflow = '';
   const top = stack[stack.length - 1];
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'v-' + top.name));
   $('title').textContent = top.title;
@@ -1317,17 +1319,30 @@ function renderResult(id, keepView = false) {
         <div>Lowest<b>${st.min.toFixed(1)} m</b></div><div>Highest<b>${st.max.toFixed(1)} m</b></div><div>Relief<b>${(st.max - st.min).toFixed(1)} m</b></div>
         <div>Avg. slope<b>${st.slopeMean.toFixed(1)}%</b></div><div>Max slope<b>${st.slopeMax.toFixed(1)}%</b></div><div>Contours<b>${st.interval} m</b></div>
       </div>
-      <div class="tabs3d"><button class="btn sm" data-ex="1">×1</button><button class="btn sm" data-ex="2">×2</button><button class="btn sm primary" data-ex="3">×3</button><button class="btn sm" data-ex="5">×5</button><button class="btn sm" data-ex="10">×10</button></div>
-      <canvas class="terrain3d" id="cv3d"></canvas>
-      <p class="hint">Contours (yellow on the map) and the 3D model come from a public elevation model (~${t.grid.sourceRes.toFixed(0)} m grid). They show the lie of the land; they are not field-measured levels.</p>`;
-    const v = T.render3D($('cv3d'), t, sc.stations, { ex: 3 });
-    $('terrainBox').querySelectorAll('[data-ex]').forEach(b => b.onclick = () => {
-      $('terrainBox').querySelectorAll('[data-ex]').forEach(x => x.classList.toggle('primary', x === b)); v.setExaggeration(+b.dataset.ex); });
+      <div class="block3d" id="b3d"><canvas id="cv3d"></canvas><button class="btn sm" id="b3Full">Full screen</button><p id="b3Wait">Preparing the 3D view…</p></div>
+      <div class="tabs3d"><span>Height</span>${[1, 2, 3, 5].map(e => `<button class="btn sm" data-ex="${e}">×${e}</button>`).join('')}</div>
+      <p class="hint" id="b3Note"></p>
+      <button class="btn wide" id="rBund">${iconSVG('bund', 30)} Mark a raised field edge</button>
+      <p class="hint">Edges of 1 or 2 feet between the fields are too low for GPS and satellite heights. Mark them once and they stand up in the 3D view.</p>`;
+    $('rBund').onclick = () => { if (!readForm()) return; S.saveSurvey(s); dragMode = false; objTodo = 'bund'; show('objects', { data: s.id }); };
+    show3D(sc, t).catch(() => { const v = T.render3D($('cv3d'), t, sc.stations, { ex: 3 }); $('b3Wait').hidden = true; $('b3Note').textContent = 'Drag to turn it.'; $('terrainBox').querySelectorAll('[data-ex]').forEach(b => b.onclick = () => v.setExaggeration(+b.dataset.ex)); });
   }).catch(() => {
     const box = $('terrainBox'); if (!box) return;
     box.innerHTML = `<div class="warnbox">Elevation data is not available ${navigator.onLine ? 'right now' : 'offline for this place'}. Download this area in <b>Offline maps</b> while you have internet, or open this survey again when online.</div>`;
   });
 }
+
+let block = null;
+const feetHigh = m => R.fmtTape(m, 'ft').replace(/ 0 in$/, '').replace(/^0 ft /, '');
+async function show3D(sc, t) {
+  const box = $('b3d'), cv = $('cv3d'), B = await buildBlock(sc, t); if (!box.isConnected) return;
+  block?.free(); block = createBlock(cv, B); $('b3Wait').hidden = true;
+  const note = () => { const ex = block.state.ex, e = edgeScale(B, ex) * ex; $('terrainBox').querySelectorAll('[data-ex]').forEach(b => b.classList.toggle('primary', +b.dataset.ex === ex));
+    $('b3Note').innerHTML = `Drag to turn, pinch to zoom. Heights are drawn ${ex > 1 ? `<b>${ex} times</b> larger` : 'true to scale'}${B.low < Infinity ? `, and the field edges <b>${e} times</b>, so that ${feetHigh(B.low)} can be seen` : ''}. ${B.hasPhoto ? '' : 'The satellite picture is not available offline here. '}The ground comes from a public elevation model (about ${t.grid.sourceRes.toFixed(0)} m grid), not from levels measured on the site.`; };
+  $('terrainBox').querySelectorAll('[data-ex]').forEach(b => b.onclick = () => { block.scale(+b.dataset.ex); note(); }); note();
+  $('b3Full').onclick = () => { const on = box.classList.toggle('full'); $('b3Full').textContent = on ? 'Close' : 'Full screen'; document.body.style.overflow = on ? 'hidden' : ''; block.draw(); };
+}
+window.addEventListener('resize', () => { if ($('cv3d')?.isConnected) block?.draw(); });
 
 const landDetails = pre => Object.fromEntries([['khata', 'Khata'], ['taluk', 'Taluk'], ['district', 'Dist'], ['north', 'N'], ['south', 'S'], ['east', 'E'], ['west', 'W']].map(([k, id]) => [k, $(pre + id).value.trim()]));
 async function editDetails(s) {
@@ -1348,10 +1363,13 @@ async function editDetails(s) {
 async function renderReport(id) {
   const s = S.getSurvey(id), { Ad, sc, P } = correctedView(s);
   $('report').innerHTML = '<p class="hint" style="padding:20px">Preparing report…</p>';
-  let t = null; try { t = await loadTerrain(sc); } catch {}
+  let t = null, view = null; try { t = await loadTerrain(sc); } catch {}
+  const picture = async () => { if (view || !t || cfg.view3d === false) return; try { view = blockPicture(await buildBlock(sc, t)); } catch {} };
+  await picture(); if (stack.at(-1).name !== 'report' || stack.at(-1).data !== id) return;
+  $('rep3d').checked = cfg.view3d !== false; $('rep3d').onchange = async e => { cfg.view3d = e.target.checked; S.saveSettings(cfg); await picture(); draw(); };
   const draw = () => {
     const work = copyKind === 'working', name = `${s.project.name || 'Survey'} - ${work ? 'working copy' : 'boundary plan'}`;
-    reportPages = PDF.layoutPages(R.buildReport(sc, P, t, { ...cfg, copy: copyKind }, Ad), `${s.project.name ? s.project.name + ' · ' : ''}${R.drawingNo(s)}`); reportPages.title = name;
+    reportPages = PDF.layoutPages(R.buildReport(sc, P, t, { ...cfg, copy: copyKind, view: cfg.view3d === false ? null : view }, Ad), `${s.project.name ? s.project.name + ' · ' : ''}${R.drawingNo(s)}`); reportPages.title = name;
     $('report').replaceChildren(...reportPages); fitPages();
     document.querySelectorAll('[data-copy]').forEach(b => b.setAttribute('aria-selected', b.dataset.copy === copyKind));
     $('copyHint').textContent = work ? 'For you: accuracy, GPS-only comparison and tape tally.' : 'For submitting: final boundary, sizes and area.';
