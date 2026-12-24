@@ -113,20 +113,37 @@ marked on the plan. If a line is blocked, tap **Can't measure this**. When lengt
 ### Distance from a building to the compound wall
 Open a building in **Add to the plan** and tap **Distance to compound wall**. Two sides that meet at a corner fix its exact place.
 
-### Fence cost
-The fence screen works in feet; wire and mesh can be shown in feet or metres. Enter the price of a pillar, wire (by kg, roll, metre or foot, with the length and weight of a roll), cement, gates
-and labour to get a rough total. It is never printed on the survey.
-
 ### Grass
 
 Choose **Grass, lawn** and the app asks whether to cover the **full boundary** or **only a part**. Full boundary grass stays under
 the buildings, pools and trees. The app warns you when two buildings overlap.
 
+### Gate and the way in
+
+In **Add to the plan** tap **Add a gate**: choose the side, measure from its first corner to the nearest gate pillar, and enter the
+gate's width. Then tap **Add road or path to it** and mark points outwards from the gate. Enter the road's width if you measured it.
+Gate and road are drawn to scale on the plan and listed in the PDF. When the boundary is corrected, they move with it.
+
+### Land record and neighbours
+
+**Edit details** also takes the khata or patta number, taluk, district, and what lies north, south, east and west. The PDF prints
+only what you fill in.
+
 ### Fence or compound wall
 
-Open the finished survey → **Calculate the fence**. Choose barbed wire, chain link or a compound wall, then the pillar height, gap,
-number of lines, gates and which sides to fence. You get the pillars, wire in metres, rolls, blocks, cement and sand, to save as a PDF
-or send as text. It is an estimate for buying material and is never printed on the survey.
+Open the finished survey → **Calculate the fence** and choose the kind:
+
+- **Barbed wire**, with cross wires and support pillars if wanted
+- **Chain link** or welded mesh, with holding wires and barbed wire on top
+- **Cement slabs**: grooved pillars with slabs slid between them. The gap between pillars is the length of a slab
+- **Block wall**, with foundation, belt beams, pillars, plaster and paint
+- **Metal sheet** on cross pipes
+
+Every material is listed with its quantity and a box for its price, down to clips, cement, sand, digging and labour. Wire and mesh can
+be shown in feet or metres and priced by kg, roll, metre or foot. A contractor's price for each foot or sq ft works too. Add your own
+items, transport and GST. Different sides can have different fences, and **Compare all kinds of fence** shows them together. Gates
+marked on the plan are used by themselves. Save it as a PDF or send it as text. It is an estimate and is never printed on the
+survey. Ask an engineer about the foundation and steel of a wall.
 
 ### The PDF
 

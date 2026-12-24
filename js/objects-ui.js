@@ -16,18 +16,20 @@ export function drawFeatures(map, group, survey, { selected, draggable = false, 
   const z = map.getZoom(), marks = {};
   if (survey.ground === 'grass') L.polygon(G.outline(survey.stations).map(p => [p.lat, p.lon]), { stroke: false, fillOpacity: .62, className: 'grass-fill', interactive: false }).addTo(group);
   const tag = (p, f, dy) => { if (z >= 18) L.marker([p.lat, p.lon], { interactive: false, zIndexOffset: 300, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="obj-tag" style="top:${dy}px">${esc0(lettering(f))}</div>` }) }).addTo(group); };
-  (survey.features || []).forEach(f => {
+  [...(survey.features || [])].sort((a, b) => (a.type === 'gate') - (b.type === 'gate')).forEach(f => {
     const t = TYPES[f.type]; if (!t) return;
     const sel = f.id === selected, pick = onPick ? () => onPick(f.id) : null;
     if (t.geom === 'line' || t.geom === 'poly') {
       const ll = (t.geom === 'line' ? F.linePts(f) : f.pts).map(p => [p.lat, p.lon]);
       const base = { interactive: !!pick, bubblingMouseEvents: false };
-      if (sel) (t.geom === 'poly' ? L.polygon : L.polyline)(ll, { color: '#ffd400', weight: 11, opacity: .8, fill: false, interactive: false }).addTo(group);
+      const wide = t.w ? Math.max(5, (f.w || t.w) / metresPerPx(f.pts[0].lat, z)) : 0;             // roads and paths at their real width
+      if (sel) (t.geom === 'poly' ? L.polygon : L.polyline)(ll, { color: '#ffd400', weight: wide + 11, opacity: .8, fill: false, interactive: false }).addTo(group);
       const add = o => { const y = (t.geom === 'poly' ? L.polygon : L.polyline)(ll, { ...base, ...o }).addTo(group); if (pick) y.on('click', pick); };
       if (f.type === 'mark') add({ color: '#fff', weight: 3.5, dashArray: '8 6', fillColor: t.fill, fillOpacity: .45 });
       else if (t.geom === 'poly') add({ color: t.color, weight: 2.5, fillColor: t.fill, fillOpacity: .6 });
-      else if (f.type === 'path') { add({ color: t.color, weight: 9 }); add({ color: '#efe6d4', weight: 6 }); }
-      else if (f.type === 'road') { add({ color: t.color, weight: 13 }); add({ color: '#fff', weight: 1.5, dashArray: '8 7' }); }
+      else if (f.type === 'path') { add({ color: t.color, weight: wide + 3 }); add({ color: '#efe6d4', weight: wide }); }
+      else if (f.type === 'road') { add({ color: t.color, weight: wide }); add({ color: '#fff', weight: 1.5, dashArray: '8 7' }); }
+      else if (f.type === 'gate') { add({ color: '#fff', weight: 9, lineCap: 'butt' }); add({ color: '#0b6b50', weight: 4, lineCap: 'butt' }); f.pts.forEach(p => L.circleMarker([p.lat, p.lon], { radius: 4.5, color: '#fff', weight: 1.5, fillColor: t.color, fillOpacity: 1, interactive: false }).addTo(group)); }
       else if (f.type === 'power') { add({ color: '#fff', weight: 5 }); add({ color: t.color, weight: 3, dashArray: '10 5' }); }
       else if (f.type === 'fence') { add({ color: '#fff', weight: 4 }); add({ color: t.color, weight: 3, dashArray: '2 7' }); }
       else if (f.type === 'slope') {
@@ -103,7 +105,7 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     st.forEach(p => L.marker([p.lat, p.lon], { interactive: false, icon: L.divIcon({ className: '', html: `<div class="stn-label">${esc(p.id)}</div>`, iconSize: null, iconAnchor: [9, 10] }) }).addTo(base));
     warn(); drawFeatures(map, group, { ...s, stations: st }, { selected: sel, draggable: mode !== 'place', onPick: mode === 'place' ? null : id => select(id),
       onMove: (id, c) => { const f = find(id), a = F.anchorFromCentre(f, c); delete f.tie; delete f.gaps; f.lat = a.lat; f.lon = a.lon; delete f.acc; f.src = 'map'; persist(); select(id); },
-      onVertex: (id, i, p) => { find(id).pts[i] = p; persist(); select(id); } });
+      onVertex: (id, i, p) => { const f = find(id); if (f.type === 'gate' && f.on) { const o = F.onBoundary(p, st), L = F.sideLength(o.a, st); f.on = { a: o.a, w: f.on.w, at: Math.max(0, Math.min(L - f.on.w, o.at - (i ? f.on.w : 0))) }; } else { if (!i) delete f.from; f.pts[i] = p; } F.settle(s.features, st); persist(); select(id); } });
     if (draft?.pts?.length) {
       const c = TYPES[draft.type].color;
       L.polyline(draft.pts.map(p => [p.lat, p.lon]), { color: '#fff', weight: 6, interactive: false }).addTo(group);
@@ -126,26 +128,52 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     const spot = focusLL(); mode = 'menu'; sel = null; draft = null;
     const list = s.features;
     sheet().innerHTML = `<div class="sheet-head"><div><div class="step-k">After the boundary</div><div class="step-t">Add to the plan</div></div><button class="btn sm" id="oDone">Done</button></div>
-      <button class="btn primary big wide" id="oMark">Mark its corners first</button>
-      <p class="hint" style="margin:8px 0 12px">Mark the corners of a house, pool or lawn, then choose what it is. The picture takes the size and shape you marked. For trees, or to type a size, pick from below.</p>
+      <div class="btn-grid"><button class="btn primary big" id="oMark">Mark a building</button><button class="btn big" id="oGate">Add a gate</button></div>
+      <p class="hint" style="margin:8px 0 12px">Mark the corners of a house, pool or lawn, then choose what it is. The picture takes the size and shape you marked. For a gate, give the side and its distance from a corner, then add the road that leads to it. For trees, or to type a size, pick from below.</p>
       <div class="seg" role="tablist">${Object.entries(CATS).map(([k, n]) => `<button role="tab" aria-selected="${k === cat}" data-cat="${k}">${n}</button>`).join('')}</div>
       <div class="obj-grid">${Object.entries(TYPES).filter(([, t]) => t.cat === cat).map(([k, t]) => `<button data-type="${k}">${iconSVG(k, 46)}<span>${t.name}</span></button>`).join('')}</div>
       ${s.ground === 'grass' ? `<h2 class="sec">Ground</h2><div class="obj-list"><button id="oGround">${iconSVG('lawn', 28)}<span>Grass, full boundary</span></button></div>` : ''}
       ${list.length ? `<h2 class="sec">On this plan (${list.length})</h2><div class="obj-list">${list.map(f => `<button data-pick="${f.id}">${iconSVG(f.type, 28)}<span>${esc(f.name || typeOf(f).name)}</span></button>`).join('')}</div>` : ''}`;
     $('oDone').onclick = () => onDone();
     if ($('oGround')) $('oGround').onclick = askGrass;
+    $('oGate').onclick = addGate;
     $('oMark').onclick = () => start('mark');
     sheet().querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { cat = b.dataset.cat; menu(); });
-    sheet().querySelectorAll('[data-type]').forEach(b => b.onclick = () => b.dataset.type === 'lawn' ? askGrass() : start(b.dataset.type));
+    sheet().querySelectorAll('[data-type]').forEach(b => b.onclick = () => b.dataset.type === 'lawn' ? askGrass() : b.dataset.type === 'gate' ? addGate() : start(b.dataset.type));
     sheet().querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { const f = find(b.dataset.pick); select(f.id); centreOn(f.pts ? f.pts[0] : F.centre(f, st)); });
     sheet().scrollTop = 0; centreOn(spot); redraw();
+  }
+
+  // ---- Gates: on a side, at a taped distance from its first corner ----
+  async function gateDialog(on, name = '') {
+    const opt = st.map((p, i) => `<option value="${esc(p.id)}" ${p.id === on.a ? 'selected' : ''}>${esc(p.id)}–${esc(st[(i + 1) % st.length].id)}</option>`).join(''); let out = null;
+    const check = () => { const say = m => { $('xMsg').hidden = false; $('xMsg').textContent = m; return false; };
+      const a = $('gSide').value, w = readTape('gW'), at = readTape('gAt') || 0, L = F.sideLength(a, st);
+      if (!(w > .3)) return say('Enter the width of the gate.');
+      if (at + w > L + .02) return say(`Side ${a} is ${fmtLen(L)} long, so the gate would stand past its end. Check the distance and the width.`);
+      out = { on: { a, at: Math.min(at, Math.max(0, L - w)), w }, name: $('gName').value.trim() }; return true; };
+    const p = modal(`<h3>Gate</h3><p>Measure along the boundary from the first corner of the side to the nearest gate pillar.</p>
+      <label>On side<select id="gSide">${opt}</select></label><label><span id="gFrom">From corner ${esc(on.a)} to the gate</span>${lenInputs('gAt', on.at)}</label><label>Width of the gate${lenInputs('gW', on.w)}</label>
+      <label>Name (optional)<input id="gName" value="${esc(name)}" placeholder="Main gate"></label><div class="warnbox" id="xMsg" hidden></div>`, [{ label: 'Cancel', value: false }, { label: 'Save gate', value: true, cls: 'primary', check }]);
+    $('gSide').onchange = e => { $('gFrom').textContent = `From corner ${e.target.value} to the gate`; };
+    return await p ? out : null;
+  }
+  async function addGate() {
+    const q = F.onBoundary(focusLL(), st), w = 3.6576, L = F.sideLength(q.a, st), g = await gateDialog({ a: q.a, at: Math.max(0, Math.min(L - w, q.at - w / 2)), w }); if (!g) return;
+    const f = { id: 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), type: 'gate', src: 'tape', on: g.on, pts: F.gatePts(g.on, st) }; if (g.name) f.name = g.name;
+    s.features.push(f); persist(); centreOn(F.middle(f.pts), Math.max(19, map.getZoom())); select(f.id);
+  }
+  // The way in: a road or path that begins in the middle of the gate and is drawn outwards from there.
+  async function wayIn(g) {
+    const t = await modal('<h3>What leads to this gate?</h3><p>It starts at the gate. Then mark points along it, as far as you want to show.</p>', [{ label: 'Road', value: 'road', cls: 'primary' }, { label: 'Footpath', value: 'path' }, { label: 'Cancel', value: null }]); if (!t) return;
+    start(t); draft.from = g.id; draft.pts = [F.middle(g.pts)]; centreOn(draft.pts[0], Math.max(19, map.getZoom())); placeSheet(); redraw();
   }
 
   // ---- Sheet: placing ----
   function start(type, like) {
     const t = TYPES[type];
     draft = { type, ...(like || {}), id: 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5) };
-    delete draft.tie; delete draft.gaps; delete draft.name; delete draft.at; delete draft.acc;
+    delete draft.from; delete draft.tie; delete draft.gaps; delete draft.name; delete draft.at; delete draft.acc;
     if (t.geom === 'rect') { draft.w ??= t.w; draft.l ??= t.l; draft.rot ??= 180; } else if (t.geom === 'round') draft.d ??= t.d; else draft.pts = [];
     mode = 'place'; sel = null; const at = focusLL();
     placeSheet(); centreOn(F.isInside(at, st) ? at : L.latLngBounds(ringOf()).getCenter(), Math.max(type === 'mark' ? 20 : 19, map.getZoom()));
@@ -315,7 +343,8 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     let info = '';
     if (o.set) info = row(o.set.inside ? 'To boundary' : 'Outside or on boundary', `${fmtLen(o.set.d)} (${esc(o.set.side)})`);
     if (f.src === 'gps') info += row('Placed by GPS', `±${f.acc} m`); else if (f.gaps) info += row('Measured to', f.gaps.map(g => `${esc(g.a)}–${esc(st[(st.findIndex(p => p.id === g.a) + 1) % st.length].id)}: ${fmtLen(g.d)}`).join(', ')); else if (f.tie) info += row('Taped from', `${esc(f.tie.a)} and ${esc(f.tie.b)}`);
-    if (o.length) info += row(t.geom === 'poly' ? 'Around' : 'Length', fmtLen(o.length));
+    if (o.side) info += row('On side', `${esc(o.side)}, ${fmtLen(f.on.at)} from ${esc(f.on.a)}`) + row('Width', fmtLen(f.on.w)); else if (o.length) info += row(t.geom === 'poly' ? 'Around' : 'Length', fmtLen(o.length));
+    if (f.from) info += row('Starts at', esc(find(f.from)?.name || 'the gate'));
     if (o.area) info += row('Size', `${G.fmtNum(o.area / G.FT ** 2, 0)} sq ft`);
     if (o.grade) info += row('Steepness', `${o.grade.toFixed(1)}%, 1 in ${(100 / o.grade).toFixed(1)}`);
     sheet().innerHTML = `<div class="sheet-head"><div class="obj-title">${iconSVG(f.type, 40)}<input id="eN" value="${esc(f.name || '')}" placeholder="${esc(t.name)}" aria-label="Name"></div><button class="btn sm danger trash" id="eDel" aria-label="Delete"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg></button><button class="btn primary sm" id="eOk">OK</button></div>
@@ -324,10 +353,12 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
         <input type="range" id="eR" min="0" max="359" step="1" value="${Math.round(f.rot ?? 180)}" aria-label="Turn">
         <label class="inline">Line up with side<select id="eA"><option value="">Choose</option>${st.map((p, i) => `<option value="${i}">${esc(p.id)}–${esc(st[(i + 1) % st.length].id)}</option>`).join('')}</select></label>`
       : t.geom === 'round' ? `<label>${t.size || 'Width of the leaves (spread)'}${lenInputs('eW', F.dims(f).w)}</label>`
+      : t.w ? `<label>Width of the ${t.name.toLowerCase()}, if measured${lenInputs('eW', f.w)}</label>`
+      : f.type === 'gate' ? '<div class="btn-grid"><button class="btn primary" id="eGate">Change place or width</button><button class="btn" id="eWay">Add road or path to it</button></div>'
       : f.type === 'slope' ? `<label>Height drop from top to bottom, if measured${lenInputs('eF', f.fall)}</label>` : ''}
       <div class="warnbox" id="eWarn" hidden></div>
       <div class="facts">${info}</div>
-      <p class="hint">Drag ${f.pts ? 'the round handles' : 'it on the map'} to move it.</p>
+      <p class="hint">Drag ${f.type === 'gate' ? 'a round handle along the boundary' : f.pts ? 'the round handles' : 'it on the map'} to move it.</p>
       ${f.pts ? '' : `<button class="btn wide" id="eGap" style="margin-bottom:8px">${f.gaps ? 'Change distance to compound wall' : 'Distance to compound wall (optional)'}</button>`}
       <div class="actions three">${f.pts ? '' : `<button class="btn" id="eTape">${f.tie ? 'Change tape' : 'Tape it'}</button>`}${f.tie ? '<button class="btn" id="eFlip">Other side</button>' : ''}${f.type === 'slope' ? '<button class="btn" id="eRev">Reverse</button>' : ''}
         ${t.geom === 'line' && t.max !== 2 && f.pts.length > 2 ? `<button class="btn" id="eJoin">${f.closed ? 'Open the ends' : 'Join the ends'}</button>` : ''}${t.geom === 'line' && !f.closed ? '' : '<button class="btn" id="eAs">Change type</button>'}<button class="btn" id="eMore">Add another</button></div>`;
@@ -346,27 +377,30 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
       $('eA').onchange = e => { if (e.target.value === '') return; const i = +e.target.value, a = st[i], b = st[(i + 1) % st.length], br = G.inverse(a.lat, a.lon, b.lat, b.lon).az1;
         const cur = f.rot ?? 180, best = [0, 90, 180, 270].map(k => G.norm360(br + k)).sort((x, y) => Math.abs((x - cur + 540) % 360 - 180) - Math.abs((y - cur + 540) % 360 - 180))[0]; turn(best); persist(); facts(f); };
     } else if (t.geom === 'round') len('eW', v => { if (v > 0) { f.d = v; delete f.marked; } });
+    else if (t.w) len('eW', v => { if (v > 0) f.w = v; });
     else if (f.type === 'slope') len('eF', v => { f.fall = v; });
+    if ($('eGate')) $('eGate').onclick = async () => { const g = await gateDialog(f.on, f.name); if (g) { f.on = g.on; if (g.name) f.name = g.name; else delete f.name; F.settle(s.features, st); upd(() => {}); centreOn(F.middle(f.pts)); } };
+    if ($('eWay')) $('eWay').onclick = () => wayIn(f);
     if ($('eGap')) $('eGap').onclick = async () => { const r = await gapDialog(f); if (r) { delete f.acc; delete f.tie; upd(() => Object.assign(f, r)); centreOn(F.centre(f, st)); } };
     if ($('eTape')) $('eTape').onclick = async () => { const r = await tapeDialog(f); if (r) { delete f.acc; delete f.gaps; upd(() => Object.assign(f, r)); centreOn(F.centre(f, st)); } };
     if ($('eFlip')) $('eFlip').onclick = () => upd(() => { f.tie.side *= -1; Object.assign(f, F.anchor(f, st)); });
     if ($('eRev')) $('eRev').onclick = () => upd(() => f.pts.reverse());
     if ($('eJoin')) $('eJoin').onclick = () => upd(() => { if (f.closed) delete f.closed; else tidy(f, true); });
     if ($('eAs')) $('eAs').onclick = () => choose(id);
-    $('eMore').onclick = () => { const { w, l, rot, d, shape } = f; start(f.type, JSON.parse(JSON.stringify({ w, l, rot, d, shape }))); };
-    $('eDel').onclick = async () => { if (!await confirmBox('Delete this object?', `${esc(f.name || t.name)} will be removed from the plan.`, 'Delete', 'danger')) return; s.features = s.features.filter(x => x.id !== id); persist(); menu(); };
+    $('eMore').onclick = () => { if (f.type === 'gate') return addGate(); const { w, l, rot, d, shape } = f; start(f.type, JSON.parse(JSON.stringify({ w, l, rot, d, shape }))); };
+    $('eDel').onclick = async () => { if (!await confirmBox('Delete this object?', `${esc(f.name || t.name)} will be removed from the plan.`, 'Delete', 'danger')) return; s.features = s.features.filter(x => x.id !== id); F.settle(s.features, st); persist(); menu(); };
     sheet().scrollTop = 0; centreOn(spot); redraw();
   }
   function facts(f) {          // refresh the figures without rebuilding the inputs being typed in
     const box = sheet().querySelector('.facts'); if (!box) return;
     const [o] = F.describe({ features: [f], stations: st }), row = (a, b) => `<div><span>${a}</span><b>${b}</b></div>`;
-    box.innerHTML = (o.set ? row(o.set.inside ? 'To boundary' : 'Outside or on boundary', `${fmtLen(o.set.d)} (${esc(o.set.side)})`) : '') + (o.length ? row('Length', fmtLen(o.length)) : '') +
+    box.innerHTML = (o.set ? row(o.set.inside ? 'To boundary' : 'Outside or on boundary', `${fmtLen(o.set.d)} (${esc(o.set.side)})`) : '') + (o.side ? row('On side', `${esc(o.side)}, ${fmtLen(f.on.at)} from ${esc(f.on.a)}`) + row('Width', fmtLen(f.on.w)) : o.length ? row('Length', fmtLen(o.length)) : '') +
       (o.area ? row('Size', `${G.fmtNum(o.area / G.FT ** 2, 0)} sq ft`) : '') + (o.grade ? row('Steepness', `${o.grade.toFixed(1)}%, 1 in ${(100 / o.grade).toFixed(1)}`) : '');
   }
 
   return {
     open(survey, done) {
-      s = survey; s.features = s.features || []; st = stationsOf(s); onDone = done; recent = [];
+      s = survey; s.features = s.features || []; st = stationsOf(s); F.settle(s.features, st); onDone = done; recent = [];
       if (!map) {
         map = makeMap('mapObjects', { zoomControl: false }); L.control.zoom({ position: 'topleft' }).addTo(map);
         base = L.layerGroup().addTo(map); group = L.layerGroup().addTo(map);

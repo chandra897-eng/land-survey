@@ -34,7 +34,7 @@ export function toCSV(survey, P, terrain) {
   if (objs.length) {
     rows.push([], ['Object_no', 'Type', 'Name', 'Latitude', 'Longitude', 'Easting', 'Northing', 'Width_or_diameter_m', 'Depth_m', 'Length_m', 'Area_m2', 'Fall_m', 'To_boundary_m', 'Boundary_side', 'Position_from', 'Front_faces_deg']);
     objs.forEach((o, i) => { const c = o.c || o.pts[0], u = toUTM(c.lat, c.lon, P.zone), n = (v, d = 3) => v == null ? '' : v.toFixed(d);
-      rows.push([i + 1, o.t.name, o.f.name || '', c.lat.toFixed(8), c.lon.toFixed(8), n(u.E), n(u.N), n(o.w), o.t.geom === 'rect' ? n(o.l) : '', n(o.length), n(o.area, 2), o.f.type === 'slope' ? n(o.f.fall) : '', n(o.set?.d), o.set?.side || '', o.pts ? 'map' : o.f.tie ? `tape ${o.f.tie.a} ${o.f.tie.da.toFixed(3)} / ${o.f.tie.b} ${o.f.tie.db.toFixed(3)}` : o.f.src || 'map', o.t.geom === 'rect' ? n(o.f.rot ?? 180, 1) : '']); });
+      rows.push([i + 1, o.t.name, o.f.name || '', c.lat.toFixed(8), c.lon.toFixed(8), n(u.E), n(u.N), n(o.w ?? (o.wide && o.f.w)), o.t.geom === 'rect' ? n(o.l) : '', n(o.length), n(o.area, 2), o.f.type === 'slope' ? n(o.f.fall) : '', n(o.set?.d), o.set?.side || '', o.side ? `side ${o.side}, ${o.f.on.at.toFixed(3)} from ${o.f.on.a}` : o.pts ? 'map' : o.f.gaps ? 'tape to boundary' : o.f.tie ? `tape ${o.f.tie.a} ${o.f.tie.da.toFixed(3)} / ${o.f.tie.b} ${o.f.tie.db.toFixed(3)}` : o.f.src || 'map', o.t.geom === 'rect' ? n(o.f.rot ?? 180, 1) : '']); });
   }
   return { name: safeName(survey) + '.csv', type: 'text/csv', data: rows.map(r => r.map(csvCell).join(',')).join('\r\n') };
 }

@@ -10,9 +10,13 @@ export const TYPES = {
   tank:    { cat: 'build', geom: 'rect', name: 'Water tank', w: 3.048, l: 3.048 },
   shop:    { cat: 'build', geom: 'rect', name: 'Shop', w: 3.6576, l: 3.6576 },
   other:   { cat: 'build', geom: 'rect', name: 'Other building', w: 6.096, l: 6.096 },
+  cattle:  { cat: 'build', geom: 'rect', name: 'Cattle shed', w: 6.096, l: 4.572 },
+  septic:  { cat: 'build', geom: 'rect', name: 'Septic tank', w: 3.048, l: 1.8288 },
   well:    { cat: 'build', geom: 'round', name: 'Open well', d: 3.6576, size: 'Diameter' },
   bore:    { cat: 'build', geom: 'round', name: 'Borewell', d: 0.6, size: 'Diameter' },
   pole:    { cat: 'build', geom: 'round', name: 'Electric pole', d: 0.6, size: 'Diameter' },
+  light:   { cat: 'build', geom: 'round', name: 'Street light', d: 0.6, size: 'Diameter' },
+  tap:     { cat: 'build', geom: 'round', name: 'Water tap', d: 0.6, size: 'Diameter' },
   pool:    { cat: 'resort', geom: 'rect', name: 'Swimming pool', w: 12.192, l: 6.096 },
   resto:   { cat: 'resort', geom: 'rect', name: 'Restaurant', w: 12.192, l: 9.144 },
   cottage: { cat: 'resort', geom: 'rect', name: 'Thatched cottage', w: 6.096, l: 6.096 },
@@ -30,13 +34,21 @@ export const TYPES = {
   palmyra: { cat: 'tree', geom: 'round', name: 'Palmyra palm', d: 5 },
   banana:  { cat: 'tree', geom: 'round', name: 'Banana plant', d: 3 },
   bamboo:  { cat: 'tree', geom: 'round', name: 'Bamboo', d: 4 },
+  neem:    { cat: 'tree', geom: 'round', name: 'Neem tree', d: 8 },
+  teak:    { cat: 'tree', geom: 'round', name: 'Teak tree', d: 5 },
+  cashew:  { cat: 'tree', geom: 'round', name: 'Cashew tree', d: 7 },
+  coffee:  { cat: 'tree', geom: 'round', name: 'Coffee plant', d: 1.8 },
+  pepper:  { cat: 'tree', geom: 'round', name: 'Pepper vine', d: 1.5 },
   tree:    { cat: 'tree', geom: 'round', name: 'Other tree', d: 6 },
   shrub:   { cat: 'tree', geom: 'round', name: 'Shrub or plant', d: 1.5 },
   flower:  { cat: 'tree', geom: 'round', name: 'Flower plant', d: 1.2 },
   crop:    { cat: 'tree', geom: 'rect', name: 'Vegetable bed', w: 6.096, l: 6.096 },
+  gate:    { cat: 'land', geom: 'line', name: 'Gate', color: '#1f2a36', max: 2 },
   slope:   { cat: 'land', geom: 'line', name: 'Slope', color: '#b3541e', max: 2 },
-  path:    { cat: 'land', geom: 'line', name: 'Footpath', color: '#a58f6f' },
-  road:    { cat: 'land', geom: 'line', name: 'Road', color: '#59636e' },
+  road:    { cat: 'land', geom: 'line', name: 'Road', color: '#59636e', w: 3.6576 },
+  path:    { cat: 'land', geom: 'line', name: 'Footpath', color: '#a58f6f', w: 1.2192 },
+  stone:   { cat: 'land', geom: 'round', name: 'Boundary stone', d: 0.5, size: 'Width' },
+  culvert: { cat: 'land', geom: 'line', name: 'Culvert or bridge', color: '#6b5b4a', max: 2 },
   fence:   { cat: 'land', geom: 'line', name: 'Fence', color: '#444b54' },
   wall:    { cat: 'land', geom: 'line', name: 'Compound wall', color: '#8f4a30' },
   power:   { cat: 'land', geom: 'line', name: 'Power line', color: '#d08a00' },
@@ -164,6 +176,14 @@ const ROUND = {
   flower: () => `<path d="${blob(42, 8, .16)}" fill="#6ca548" stroke="#3f6b27" stroke-width="2.2"/>` + ring(5, 23, (x, y) => ring(5, 6, (a, b) => `<circle cx="${n2(x + a)}" cy="${n2(y + b)}" r="5" fill="#e85d8a"/>`) + `<circle cx="${n2(x)}" cy="${n2(y)}" r="4" fill="#ffd34d"/>`),
   well: () => `<circle r="47" fill="#a9a296" stroke="#4d483f" stroke-width="2"/>` + ring(16, 0, (x, y, g) => `<path d="M34 0H47" transform="rotate(${n2(g)})" stroke="#5d574c" stroke-width="2"/>`) + '<circle r="33" fill="#2f7fb8" stroke="#3b362d" stroke-width="2.4"/><path d="M-20 -6q10 -7 20 0t20 0M-16 10q8 -6 16 0t16 0" fill="none" stroke="#bfe3f7" stroke-width="3"/>',
   gazebo: () => { const v = Array.from({ length: 8 }, (_, i) => [Math.cos((i + .5) * .7854) * 47, Math.sin((i + .5) * .7854) * 47]); return v.map((p, i) => poly([[0, 0], p, v[(i + 1) % 8]], i % 2 ? '#3f8f86' : '#57ada2', 'stroke="#1d4f49" stroke-width="1.6" stroke-linejoin="round"')).join('') + '<circle r="8" fill="#f4d58a" stroke="#1d4f49" stroke-width="2"/>'; },
+  light: () => '<circle r="46" fill="#fff" stroke="#14202e" stroke-width="6"/><path d="M-8 34V-14Q-8 -30 14 -30" fill="none" stroke="#14202e" stroke-width="7" stroke-linecap="round"/><path d="M4 -24H30L24 -8H10Z" fill="#ffc928" stroke="#14202e" stroke-width="3"/><path d="M-20 34H6" stroke="#14202e" stroke-width="7" stroke-linecap="round"/>',
+  tap: () => '<circle r="46" fill="#fff" stroke="#1d5f92" stroke-width="6"/><path d="M-30 -6H10Q24 -6 24 10V14H10V8H-30Z" fill="#8e9aa3" stroke="#14202e" stroke-width="3"/><path d="M-10 -6V-18M-22 -20H4" stroke="#14202e" stroke-width="6" stroke-linecap="round"/><path d="M17 20Q26 32 17 36Q8 32 17 20Z" fill="#2b7fc2"/>',
+  stone: () => '<circle r="46" fill="#fff" stroke="#c00000" stroke-width="6"/><path d="M-18 26V-14Q0 -34 18 -14V26Z" fill="#b9bfc3" stroke="#14202e" stroke-width="4"/><path d="M-9 -4L9 12M9 -4L-9 12" stroke="#c00000" stroke-width="5"/>',
+  neem: () => canopy(['#3c7a45', '#5a9a58', '#86bb74', '#234d2a'], 15) + '<circle r="3.4" fill="#5d4526"/>',
+  teak: () => canopy(['#5b8f3a', '#7dad4c', '#a4cc6a', '#38601f'], 6) + '<circle r="4" fill="#8a6a3c"/>',
+  cashew: () => canopy(['#4d8a3c', '#6aa64b', '#93c468', '#2d5a22'], 11) + ring(7, 27, (x, y, g) => `<path transform="translate(${n2(x)} ${n2(y)}) rotate(${n2(g)})" d="M-4 -5Q6 -5 5 5Q-6 5 -4 -5Z" fill="#e4572e" stroke="#8c2c12" stroke-width="1"/>`, .3),
+  coffee: () => canopy(['#2f6b3a', '#478a4a', '#6cab60', '#1d4526'], 9) + ring(9, 24, (x, y) => `<circle cx="${n2(x)}" cy="${n2(y)}" r="3.4" fill="#c62f2f" stroke="#7a1414" stroke-width=".8"/>`, .2),
+  pepper: () => canopy(['#3a7d4d', '#559a5f', '#7dbb7a', '#22502f'], 7) + ring(6, 22, (x, y, g) => `<ellipse cx="${n2(x)}" cy="${n2(y)}" rx="7" ry="2.4" transform="rotate(${n2(g)} ${n2(x)} ${n2(y)})" fill="#a9c94a" stroke="#4a6414" stroke-width=".8"/>`, .4),
   bore: () => '<circle r="46" fill="#fff" stroke="#1d5f92" stroke-width="7"/><circle r="22" fill="#2b7fc2"/><path d="M-46 0H46M0 -46V46" stroke="#1d5f92" stroke-width="5"/>',
   pole: () => '<circle r="46" fill="#fff" stroke="#14202e" stroke-width="6"/><path d="M8 -32L-18 6H0L-8 32L18 -6H0Z" fill="#e0a100" stroke="#14202e" stroke-width="3" stroke-linejoin="round"/>',
 };
@@ -244,10 +264,11 @@ function other(w, l) {
   for (let c = -(w + l) / 2 + s; c < (w + l) / 2; c += s) { const x0 = Math.max(-w / 2, c - l / 2), x1 = Math.min(w / 2, c + l / 2); if (x1 > x0) d += `M${n2(x0)} ${n2(c - x0)}L${n2(x1)} ${n2(c - x1)}`; }
   return box(w, l, '#e8e3f0', '#4a4160', k * 1.4) + `<path d="${d}" stroke="#a79dbd" stroke-width="${n2(k * .6)}"/>` + box(w, l, 'none', '#4a4160', k * 1.4) + door(l / 2, m);
 }
-const RECT = { house, temple, toilet, room, shed, tank, crop, pool, resto, cottage, hotel, hall, parking, court, play, shop, other };
+const RECT = { cattle: shed, septic, house, temple, toilet, room, shed, tank, crop, pool, resto, cottage, hotel, hall, parking, court, play, shop, other };
 
 // Inner SVG for a rect or round object, in metres.
 // shape = marked outline in fractions of w and l; the picture is cut to it (L-shaped houses, curved pools).
+function septic(w, l) { const u = Math.min(w, l); return `<rect x="${n2(-w / 2)}" y="${n2(-l / 2)}" width="${n2(w)}" height="${n2(l)}" fill="#c3c9c6" stroke="#4d565b" stroke-width="${n2(u * .05)}"/><path d="M0 ${n2(-l / 2)}V${n2(l / 2)}" stroke="#4d565b" stroke-width="${n2(u * .04)}"/>${[-1, 1].map(s => `<circle cx="${n2(s * w / 4)}" r="${n2(u * .19)}" fill="#8e989d" stroke="#4d565b" stroke-width="${n2(u * .04)}"/>`).join('')}`; }
 let clipId = 0;
 export function drawSymbol(type, w, l, shape) {
   if (RECT[type]) {
@@ -267,6 +288,12 @@ export function lineSVG(type, pts, u = 1) {
   if (type === 'path') return S(1.9, c, cap) + S(1.4, '#efe3cb', cap) + S(.3, c, `${cap} stroke-dasharray="0 ${n2(1.4 * u)}"`);
   if (type === 'road') return S(2.8) + S(.25, '#fff', `stroke-dasharray="${n2(1.4 * u)} ${n2(1.1 * u)}"`);
   if (type === 'wall') return S(1.1) + S(.7, '#d08a68') + S(.7, c, `stroke-dasharray="${n2(.18 * u)} ${n2(1.3 * u)}"`);
+  if (type === 'culvert') return S(2.6) + S(1.7, '#d9cdb8') + S(.25, c, `stroke-dasharray="${n2(.3 * u)} ${n2(.9 * u)}"`);
+  if (type === 'gate') {           // the opening in the boundary, its two pillars and two leaves standing open
+    const a = pts[0], b = pts.at(-1), L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, x = (b[0] - a[0]) / L, y = (b[1] - a[1]) / L, h = Math.max(L / 2, 1.2 * u), leaf = (p, s) => `M${P([p, [p[0] + x * s * h * .5 - y * h * .87, p[1] + y * s * h * .5 + x * h * .87]])}`;
+    const post = p => `<rect x="${n2(p[0] - .6 * u)}" y="${n2(p[1] - .6 * u)}" width="${n2(1.2 * u)}" height="${n2(1.2 * u)}" fill="${c}"/>`;
+    return S(1.1, '#fff') + `<path d="${leaf(a, 1)}${leaf(b, -1)}" stroke="#0b6b50" stroke-width="${n2(.45 * u)}" fill="none" ${cap}/>` + post(a) + post(b);
+  }
   if (type === 'stream') return S(1.3, c, cap) + S(.7, '#a9d4f0', cap);
   if (type === 'fence') return S(.35) + at(2.6 * u).map(q => `<rect x="${n2(-.45 * u)}" y="${n2(-.45 * u)}" width="${n2(.9 * u)}" height="${n2(.9 * u)}" transform="translate(${n2(q[0])} ${n2(q[1])}) rotate(${n2(q[2])})" fill="#fff" stroke="${c}" stroke-width="${n2(.28 * u)}"/>`).join('');
   if (type === 'power') return S(.4, c, `stroke-dasharray="${n2(1.8 * u)} ${n2(.8 * u)}"`) + at(9 * u).map(q => `<g transform="translate(${n2(q[0])} ${n2(q[1])}) scale(${n2(.036 * u)})">${ROUND.pole()}</g>`).join('');
@@ -295,8 +322,8 @@ export function iconSVG(type, px = 44) {
   else if (t.geom === 'round') v = roundInner(type);
   else if (type === 'lawn' || type === 'mark') v = areaSVG(type, [[-42, -20], [-10, -38], [38, -30], [42, 22], [4, 38], [-36, 28]], 7);
   else if (t.geom === 'poly') v = `<path d="M-38 -14Q-20 -42 10 -34T42 4T8 34T-34 20Z" fill="${t.fill}" stroke="${t.color}" stroke-width="5"/>`;
-  else v = lineSVG(type, type === 'slope' ? [[-36, -30], [36, 30]] : type === 'stream' ? [[-42, 12], [-24, -8], [-4, 6], [16, 10], [42, -14]] : type === 'path' ? [[-40, 24], [-12, 10], [10, -8], [40, -22]] : [[-46, 0], [46, 0]], { slope: 11, fence: 13, wall: 20, power: 11 }[type] || 10);
+  else v = lineSVG(type, type === 'slope' ? [[-36, -30], [36, 30]] : type === 'stream' ? [[-42, 12], [-24, -8], [-4, 6], [16, 10], [42, -14]] : type === 'path' ? [[-40, 24], [-12, 10], [10, -8], [40, -22]] : type === 'gate' ? [[-34, -10], [34, -10]] : [[-46, 0], [46, 0]], { slope: 11, fence: 13, wall: 20, power: 11, gate: 9 }[type] || 10);
   return `<svg class="sym" width="${px}" height="${px}" viewBox="-50 -50 100 100" aria-hidden="true">${v}</svg>`;
 }
 // Every object is named on the plan, so nobody has to guess what a picture means.
-export const lettering = f => f.name || { room: 'Room', shed: 'Shed', coconut: 'Coconut', areca: 'Areca', palmyra: 'Palmyra', jack: 'Jackfruit', mango: 'Mango', banana: 'Banana', tree: 'Tree', shrub: 'Plant', flower: 'Flowers', stream: 'Stream', garden: 'Garden', well: 'Well', pole: 'Pole', path: 'Path', wall: 'Wall' }[f.type] || typeOf(f).name;
+export const lettering = f => f.name || { room: 'Room', shed: 'Shed', coconut: 'Coconut', areca: 'Areca', palmyra: 'Palmyra', jack: 'Jackfruit', mango: 'Mango', banana: 'Banana', tree: 'Tree', shrub: 'Plant', flower: 'Flowers', stream: 'Stream', garden: 'Garden', well: 'Well', pole: 'Pole', path: 'Path', wall: 'Wall', neem: 'Neem', teak: 'Teak', cashew: 'Cashew', coffee: 'Coffee', pepper: 'Pepper', septic: 'Septic', cattle: 'Cattle', light: 'Light', stone: 'Stone', culvert: 'Culvert' }[f.type] || typeOf(f).name;

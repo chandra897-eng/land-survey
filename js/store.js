@@ -1,5 +1,5 @@
 // Local persistence: surveys, settings, offline area index (all on the phone).
-import { FENCE_DEFAULTS, BLOCKS } from './fence.js';
+import { FENCE_DEFAULTS, KINDS, POSTS, MESHES, SOLD_BY, PRICE_BY, BLOCKS } from './fence.js';
 const KEY_SURVEYS = 'ls.surveys.v1', KEY_SETTINGS = 'ls.settings.v1', KEY_AREAS = 'ls.areas.v1';
 
 const DEFAULT_SETTINGS = {
@@ -44,19 +44,18 @@ export function exportSurveys(list) {
   return JSON.stringify({ app: 'land-survey', version: 2, exported: new Date().toISOString(), surveys: list });
 }
 const num = v => typeof v === 'number' && Number.isFinite(v);
-function cleanFence(f, n) {
+function cleanFence(f, n, inner = false) {
   if (!f || typeof f !== 'object') return null;
-  const o = {};
-  for (const [k, v] of Object.entries(FENCE_DEFAULTS)) if (k in f && k !== 'off' && k !== 'gates' && typeof f[k] === typeof v && (typeof v !== 'number' || (num(f[k]) && f[k] >= 0 && f[k] < (/^p[A-Z]/.test(k) ? 1e9 : 1e5)))) o[k] = f[k];
-  if (!['wire', 'mesh', 'wall'].includes(o.type)) delete o.type;
-  if (!Object.hasOwn(BLOCKS, o.block)) delete o.block;
-  for (const k of ['wireBy', 'meshBy']) if (k in o && !['kg', 'roll', 'm', 'ft'].includes(o[k])) delete o[k];
-  if (o.rollUnit !== 'ft') delete o.rollUnit;
-  if (o.wireUnit !== 'm') delete o.wireUnit;
+  const o = {}, side = i => Number.isInteger(i) && i >= 0 && i < n, pos = v => num(v) && v > 0 && v < 1e9 ? v : 0;
+  for (const [k, v] of Object.entries(FENCE_DEFAULTS)) if (k in f && !Array.isArray(v) && typeof f[k] === typeof v && (typeof v !== 'number' || (num(f[k]) && f[k] >= 0 && f[k] < (/^p[A-Z]/.test(k) ? 1e9 : 1e5)))) o[k] = f[k];
+  for (const [k, list] of [['type', KINDS], ['block', BLOCKS], ['postKind', POSTS], ['meshKind', MESHES], ['wireBy', SOLD_BY], ['meshBy', SOLD_BY], ['priceBy', PRICE_BY], ['rollUnit', { m: 1, ft: 1 }], ['wireUnit', { m: 1, ft: 1 }]]) if (k in o && !Object.hasOwn(list, o[k])) delete o[k];
   if ('spacing' in o && !(o.spacing >= .3) && o.spacing !== 0) delete o.spacing;
-  for (const k of ['lines', 'wallLines']) if (k in o) o[k] = Math.min(20, Math.round(o[k]));
-  const side = i => Number.isInteger(i) && i >= 0 && i < n;
-  o.off = Array.isArray(f.off) ? f.off.filter(side) : []; o.gates = Array.isArray(f.gates) ? f.gates.filter(g => g && side(g.side) && num(g.width) && g.width > 0).map(g => ({ side: g.side, width: g.width })).slice(0, 20) : [];
+  for (const k of ['slabH', 'sheetW']) if (k in o && !(o[k] >= .05)) delete o[k];
+  for (const k of ['lines', 'wallLines', 'rows', 'below', 'guys', 'rails', 'beams']) if (k in o) o[k] = Math.min(20, Math.round(o[k]));
+  o.off = Array.isArray(f.off) ? f.off.filter(side) : [];
+  o.gates = Array.isArray(f.gates) ? f.gates.filter(g => g && side(g.side) && num(g.width) && g.width > 0).map(g => ({ side: g.side, width: g.width, at: pos(g.at), price: pos(g.price), ...(typeof g.sg === 'string' && /^\w{1,40}$/.test(g.sg) ? { sg: g.sg } : {}) })).slice(0, 20) : [];
+  o.items = Array.isArray(f.items) ? f.items.filter(x => x && typeof x === 'object').map(x => ({ name: String(x.name ?? '').slice(0, 80), qty: pos(x.qty), price: pos(x.price) })).slice(0, 30) : [];
+  if (!inner) o.more = Array.isArray(f.more) ? f.more.slice(0, 5).map(x => cleanFence(x, n, true)).filter(Boolean) : [];
   return o;
 }
 function cleanSurvey(s) {
@@ -71,7 +70,7 @@ function cleanSurvey(s) {
   if (s.ground !== 'grass') delete s.ground;
   s.fence = cleanFence(s.fence, s.stations.length); if (!s.fence) delete s.fence;
   s.features = (Array.isArray(s.features) ? s.features : []).filter(f => f && /^\w{1,40}$/.test(f.id) && (Array.isArray(f.pts) ? f.pts.length > 1 && f.pts.every(pt) : pt(f)))
-    .map(f => { for (const k of ['w', 'l', 'd', 'rot', 'acc', 'fall']) if (k in f && !num(f[k])) delete f[k]; if (f.shape && !(Array.isArray(f.shape) && f.shape.length > 2 && f.shape.every(p => Array.isArray(p) && num(p[0]) && num(p[1])))) delete f.shape; if (f.closed !== true) delete f.closed; if (f.gaps && !(Array.isArray(f.gaps) && f.gaps.length && f.gaps.length < 3 && f.gaps.every(g => g && typeof g.a === 'string' && num(g.d) && g.d >= 0))) delete f.gaps; return f; });
+    .map(f => { for (const k of ['w', 'l', 'd', 'rot', 'acc', 'fall']) if (k in f && !num(f[k])) delete f[k]; if (f.shape && !(Array.isArray(f.shape) && f.shape.length > 2 && f.shape.every(p => Array.isArray(p) && num(p[0]) && num(p[1])))) delete f.shape; if (f.closed !== true) delete f.closed; if (f.gaps && !(Array.isArray(f.gaps) && f.gaps.length && f.gaps.length < 3 && f.gaps.every(g => g && typeof g.a === 'string' && num(g.d) && g.d >= 0))) delete f.gaps; if (f.on && !(typeof f.on === 'object' && typeof f.on.a === 'string' && num(f.on.at) && f.on.at >= 0 && num(f.on.w) && f.on.w > 0)) delete f.on; if ('from' in f && !/^\w{1,40}$/.test(f.from)) delete f.from; return f; });
   return s;
 }
 // Reads a file and sorts its surveys into new ones, newer versions of ones already here, and ones to leave alone.

@@ -1,5 +1,6 @@
 // Land Survey — app controller: navigation, guided survey flow, results, offline maps, settings.
 import * as PDF from './pdf.js';
+import { settle } from './features.js';
 import { createFenceUI } from './fence-ui.js';
 import * as G from './geo.js';
 import * as GPS from './gps.js';
@@ -12,7 +13,7 @@ import * as A from './adjust.js';
 import { createObjectsUI, drawFeatures } from './objects-ui.js';
 import { iconSVG, typeOf } from './symbols.js';
 
-const APP_VERSION = '1.6.1';
+const APP_VERSION = '1.7.0';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let cfg = S.settings();
@@ -365,7 +366,7 @@ $('btnStart').onclick = () => {
     cornerSeconds: cfg.cornerSeconds, maxAcc: cfg.maxAcc,
     device: /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android phone' : 'Smartphone',
     project: { name: $('fName').value.trim(), client: $('fClient').value.trim(), surveyNo: $('fSurveyNo').value.trim(),
-      location: $('fLocation').value.trim(), surveyor: $('fSurveyor').value.trim(), notes: $('fNotes').value.trim() },
+      location: $('fLocation').value.trim(), surveyor: $('fSurveyor').value.trim(), notes: $('fNotes').value.trim(), ...landDetails('fx') },
     stations: [], track: [], walkCorners: {}, tapes: {}, tapeMode: method !== 'walk' && $('fTape').checked,
   };
   if (method !== 'walk' && cfg.tapeMode !== s.tapeMode) { cfg.tapeMode = s.tapeMode; S.saveSettings(cfg); }
@@ -969,7 +970,7 @@ async function finishSurvey() {
 let mapResult, dragMode = false, guideOpen = false;
 // The corrected survey (same object shape as a survey, stations moved to their corrected positions).
 function correctedView(s) {
-  const Ad = A.adjustSurvey(s);
+  const Ad = A.adjustSurvey(s); settle(s.features, Ad.corrected);
   return { Ad, sc: { ...s, stations: Ad.corrected, adjustment: Ad.corrected_ ? Ad : null }, P: Ad.P };
 }
 async function loadTerrain(sc) {
@@ -1304,15 +1305,18 @@ function renderResult(id, keepView = false) {
   });
 }
 
+const landDetails = pre => Object.fromEntries([['khata', 'Khata'], ['taluk', 'Taluk'], ['district', 'Dist'], ['north', 'N'], ['south', 'S'], ['east', 'E'], ['west', 'W']].map(([k, id]) => [k, $(pre + id).value.trim()]));
 async function editDetails(s) {
   const p = s.project;
   const f = (id, label, v) => `<label>${label}<input id="${id}" value="${esc(v)}"></label>`;
   const ok = await modal(`<h3>Survey details</h3>${f('eName', 'Project / parcel name', p.name)}${f('eClient', 'Owner / client', p.client)}
-    ${f('eNo', 'Survey / plot no.', p.surveyNo)}${f('eLoc', 'Location', p.location)}${f('eBy', 'Surveyed by', p.surveyor)}
+    ${f('eNo', 'Survey / plot no.', p.surveyNo)}${f('eLoc', 'Village or place', p.location)}<div class="grid2"><label>Khata / patta no.<input id="exKhata" value="${esc(p.khata)}"></label><label>Taluk<input id="exTaluk" value="${esc(p.taluk)}"></label></div><label>District and state<input id="exDist" value="${esc(p.district)}"></label>
+        <p class="hint">What lies on each side of the land: a road, or the neighbour’s name or survey number.</p>
+        <div class="grid2"><label>North<input id="exN" value="${esc(p.north)}"></label><label>South<input id="exS" value="${esc(p.south)}"></label><label>East<input id="exE" value="${esc(p.east)}"></label><label>West<input id="exW" value="${esc(p.west)}"></label></div>${f('eBy', 'Surveyed by', p.surveyor)}
     <label>Notes<textarea id="eNotes" rows="2">${esc(p.notes)}</textarea></label>`, [{ label: 'Cancel', value: false }, { label: 'Save', value: true, cls: 'primary' }]);
   if (!ok) return;
   Object.assign(p, { name: $('eName').value.trim(), client: $('eClient').value.trim(), surveyNo: $('eNo').value.trim(),
-    location: $('eLoc').value.trim(), surveyor: $('eBy').value.trim(), notes: $('eNotes').value.trim() });
+    location: $('eLoc').value.trim(), surveyor: $('eBy').value.trim(), notes: $('eNotes').value.trim(), ...landDetails('ex') });
   S.saveSurvey(s); renderResult(s.id); toast('Details saved');
 }
 

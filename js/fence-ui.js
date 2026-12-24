@@ -1,44 +1,21 @@
-// "Fence and wall" screen: choose the fence, and see at once how many pillars and how much wire or block it needs.
-import { FENCE_DEFAULTS, BLOCKS, SOLD_BY, fenceQuantities, fenceCost, rupees } from './fence.js';
+// "Fence and wall" screen: choose the fence, and see at once what it needs and what it costs.
+import { FENCE_DEFAULTS, KINDS, POSTS, MESHES, BLOCKS, SOLD_BY, PRICE_BY, isWire, linesKey, fenceQuantities, fenceCost, bill, rupees } from './fence.js';
 import { fmtNum, FT } from './geo.js';
 
-const n0 = v => fmtNum(v, 0), n1 = v => fmtNum(v, 1), n2 = v => fmtNum(v, 2);
-const KIND = { wire: 'Barbed wire', mesh: 'Chain link', wall: 'Compound wall' };
-const cuft = v => `${n0(v / FT ** 3)} cu ft`, both = m => `${n0(m / FT)} ft`, sqft = v => `${n0(v / FT ** 2)} sq ft`;
+const n0 = v => fmtNum(v, 0), both = m => `${n0(m / FT)} ft`;
 const wireLen = (o, m) => o.wireUnit === 'm' ? `${n0(m)} m` : both(m);      // wire and mesh, in the unit chosen on the screen
-const rollOf = (o, m) => o.rollUnit === 'ft' ? `${n0(m / FT)} ft` : `${n0(m)} m (${n0(m / FT)} ft)`;      // shops print the metres on a roll
-
-// Rows of the material list: [name, quantity, detail]
-export function fenceRows(o, r, len) {
-  const rows = [], wall = o.type === 'wall', plus = `includes ${n0(o.extra)}% extra`;
-  rows.push([wall ? 'Wall length' : 'Fence length', both(r.run), r.gates ? `${both(r.fenced)} of boundary, less ${r.gates > 1 ? `${r.gates} gates, together` : 'a gate of'} ${len(r.gateWidth)}` : `${r.sides.length} side${r.sides.length > 1 ? 's' : ''}`]);
-  if (r.posts) rows.push([wall ? 'Wall pillars' : 'Pillars', n0(r.posts), `${r.cornerPosts} at corners${r.gatePosts ? `, ${r.gatePosts} at gates` : ''}, ${n0(r.linePosts)} between. Widest gap ${len(r.widest)}`]);
-  if (r.posts && !wall) rows.push(['Length of each pillar', len(r.postLength), `${len(o.height)} above ground, ${len(o.depth)} buried`]);
-  if (r.stays) rows.push(['Support pillars', n0(r.stays), 'Slanting pillars that hold the corners and gates against the pull']);
-  if (o.type === 'mesh') rows.push(['Chain link mesh', wireLen(o, r.meshLength), `${len(o.height)} high, ${sqft(r.meshArea)}. ${plus}${r.meshRolls ? `. ${r.meshRolls} roll${r.meshRolls > 1 ? 's' : ''} of ${rollOf(o, o.meshRoll)}` : ''}`]);
-  if (r.lines) {
-    rows.push(['Wire for one line', wireLen(o, r.run), '']);
-    rows.push([`Wire for ${r.lines} line${r.lines > 1 ? 's' : ''}`, wireLen(o, r.wire), r.lineHeights.length ? `Lines at ${r.lineHeights.map(len).join(', ')} above ground` : 'On top of the wall']);
-    rows.push(['Wire to buy', wireLen(o, r.wireBuy), `${plus}${r.rolls ? `. ${r.rolls} roll${r.rolls > 1 ? 's' : ''} of ${rollOf(o, o.roll)}` : ''}${r.kg ? `. About ${n0(r.kg)} kg` : ''}`]);
-  }
-  if (wall) {
-    rows.push(['Blocks or bricks', n0(r.blocks), `${BLOCKS[o.block].name}. ${sqft(r.wallArea)} of wall. ${plus}`]);
-    rows.push(['Plaster, both faces', sqft(r.plaster), 'Above ground only. Its cement is not counted here']);
-  }
-  if (r.mats.bags > .01) {
-    rows.push(['Cement', `${Math.ceil(r.mats.bags - 1e-6)} bags`, wall ? '50 kg bags, for the joints (1 : 6)' : `50 kg bags, for the pillar holes (1 : 2 : 4), ${cuft(r.concrete)} of concrete`]);
-    rows.push(['Sand', cuft(r.mats.sand), '']); if (r.mats.stone) rows.push(['Stone chips', cuft(r.mats.stone), '']);
-  }
-  return rows;
-}
-const LEAVES_OUT = o => o.type === 'wall' ? 'Quantities leave out: foundation concrete and footing, steel and concrete of the pillars, and plaster cement.' : 'Quantities leave out: tying wire and clips.';
+const LEAVES_OUT = o => o.type === 'wall' ? 'Sizes and steel here are the usual ones, for an estimate. On soft or sloping ground, or for a wall above 6 ft, ask an engineer.' : o.type === 'precast' ? 'Slab and pillar sizes differ from maker to maker. Ask for theirs and type them in.' : 'Quantities are an estimate from the surveyed boundary.';
 
 // One bay seen from the front, with its measurements
 function sketch(o, r, len) {
-  const H = o.height, D = o.depth, S = r.widest || Math.max(o.spacing, 1), k = Math.min(165 / S, 104 / (H + D)), w = S * k, h = H * k, d = D * k, x0 = 160 - w / 2, g = 14 + h, pw = Math.max(6, .15 * k);
+  const H = r.height, D = o.depth, S = r.widest || Math.max(o.spacing, 1), k = Math.min(165 / S, 104 / (H + D)), w = S * k, h = H * k, d = D * k, x0 = 160 - w / 2, g = 14 + h, pw = Math.max(6, .15 * k);
   let v = `<rect x="0" y="${g}" width="320" height="${d + 14}" fill="#e2cfae"/><path d="M0 ${g}H320" stroke="#6f9b45" stroke-width="3"/>`;
   if (o.type === 'wall') v += `<defs><pattern id="fb" width="${Math.max(6, .41 * k)}" height="${Math.max(5, .42 * k)}" patternUnits="userSpaceOnUse"><rect width="100%" height="100%" fill="#c9ced2"/><path d="M0 0H99M0 ${Math.max(5, .42 * k) / 2}H99M1 0V${Math.max(5, .42 * k) / 2}M${Math.max(6, .41 * k) / 2} ${Math.max(5, .42 * k) / 2}V99" stroke="#8c959c" stroke-width="1"/></pattern></defs><rect x="${x0}" y="${g - h}" width="${w}" height="${h + d}" fill="url(#fb)"/>`;
+  if (o.type === 'precast') for (let y = 0; y < o.rows + o.below; y++) { const top = g - h + y * o.slabH * k; v += `<rect x="${x0}" y="${top}" width="${w}" height="${o.slabH * k}" fill="${y < o.rows ? '#c9ced2' : '#aab2b8'}" stroke="#7d868d" stroke-width="1.2"/>`; }
+  if (o.type === 'sheet') { for (let x = 0; x < w; x += o.sheetW * k) v += `<rect x="${x0 + x}" y="${g - h}" width="${Math.min(o.sheetW * k, w - x)}" height="${h}" fill="#8fb2c6" stroke="#4e7387" stroke-width="1"/>`; for (let x = 5; x < w; x += 6) v += `<path d="M${x0 + x} ${g - h}v${h}" stroke="#6d95ab" stroke-width="1"/>`; for (let y = 0; y < o.rails; y++) v += `<path d="M${x0} ${g - h * (y + .5) / o.rails}h${w}" stroke="#33414d" stroke-width="2"/>`; }
+  if (o.cross && o.type === 'wire') v += `<path d="M${x0} ${g}L${x0 + w} ${g - h}M${x0} ${g - h}L${x0 + w} ${g}" stroke="#33414d" stroke-width="1.3"/>`;
   if (o.type === 'mesh') v += `<defs><pattern id="fm" width="9" height="9" patternUnits="userSpaceOnUse"><path d="M0 0L9 9M9 0L0 9" stroke="#74828f" stroke-width="1"/></pattern></defs><rect x="${x0}" y="${g - h}" width="${w}" height="${h}" fill="url(#fm)"/>`;
+  if (!isWire(o)) for (let y = 1; y <= r.lines; y++) v += `<path d="M${x0} ${g - h - y * 4 - 1}H${x0 + w}" stroke="#33414d" stroke-width="1.5" stroke-dasharray="7 2"/>`;
   r.lineHeights.forEach(y => { v += `<path d="M${x0} ${g - y * k}H${x0 + w}" stroke="#33414d" stroke-width="1.8"/>`; for (let x = x0 + 14; x < x0 + w - 6; x += 17) v += `<path d="M${x - 2.5} ${g - y * k - 3}l5 6m0 -6l-5 6" stroke="#33414d" stroke-width="1.2"/>`; });
   if (r.posts) for (const x of [x0, x0 + w]) v += `<rect x="${x - pw / 2}" y="${g - h - 2}" width="${pw}" height="${h + d + 2}" fill="#9aa4ac" stroke="#4d5963" stroke-width="1.2"/>`;
   const t = (x, y, s, a = 'middle') => `<text x="${x}" y="${y}" text-anchor="${a}" font-size="11.5" font-weight="700" fill="#13202c">${s}</text>`;
@@ -54,12 +31,13 @@ function planSketch(P, o, r) {
     const A = at(p), B = at(P.xy[(i + 1) % n]), sd = r.sides.find(x => x.i === i), way = [...P.ring.filter(q => q.side === i).map(at), B],
       f = t => { const u = Math.max(0, Math.min(1, t)) * (way.length - 1), m = Math.min(Math.floor(u), way.length - 2), w = u - m; return [way[m][0] + (way[m + 1][0] - way[m][0]) * w, way[m][1] + (way[m + 1][1] - way[m][1]) * w]; };
     if (!sd) { v += `<path d="M${A}L${B}" stroke="#b7c0c4" stroke-width="2" stroke-dasharray="4 4"/>`; return; }
-    const L = sd.length, run = sd.net / sd.runs; let pos = 0;
-    for (let j = 0; j < sd.runs; j++) {
-      v += `<path fill="none" d="M${Array.from({ length: P.lines[i].arc != null ? 13 : 2 }, (_, m, q = P.lines[i].arc != null ? 12 : 1) => f((pos + run * m / q) / L)).join('L')}" stroke="#2fbf8a" stroke-width="1"/>`;
-      if (r.posts) for (let m = 0; m <= sd.bays; m++) dots.push([f((pos + run * m / sd.bays) / L), (j > 0 && m === 0) || (j < sd.runs - 1 && m === sd.bays)]);
-      pos += run; if (sd.gates[j]) { v += `<path d="M${f(pos / L)}L${f((pos + sd.gates[j].width) / L)}" stroke="#e08a00" stroke-width="3"/>`; pos += sd.gates[j].width; }
-    }
+    const L = sd.length;
+    sd.segs.forEach((g, j) => {
+      const c = P.lines[i].arc != null ? 12 : 1, step = o.type === 'precast' ? o.spacing : g.len / (g.bays || 1);
+      if (g.len > .01) v += `<path fill="none" d="M${Array.from({ length: c + 1 }, (_, m) => f((g.from + g.len * m / c) / L)).join('L')}" stroke="#2fbf8a" stroke-width="1"/>`;
+      if (r.posts) for (let m = 0; m <= g.bays; m++) dots.push([f((g.from + Math.min(g.len, m * step)) / L), (j > 0 && m === 0) || (j < sd.segs.length - 1 && m === g.bays)]);
+      const q = sd.gates[j]; if (q) v += `<path d="M${f(q.start / L)}L${f((q.start + q.width) / L)}" stroke="#e08a00" stroke-width="3"/>`;
+    });
   });
   v += dots.map(([p, gate]) => `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="${(gate ? dot * 1.5 : dot).toFixed(2)}" fill="${gate ? '#e08a00' : '#13202c'}"/>`).join('');
   const cx = xs.length ? P.xy.map(at).reduce((s, p) => [s[0] + p[0] / n, s[1] + p[1] / n], [0, 0]) : [0, 0];
@@ -67,102 +45,140 @@ function planSketch(P, o, r) {
   return `<svg viewBox="0 0 320 ${hgt.toFixed(0)}" font-family="Helvetica, Arial, sans-serif" role="img" aria-label="Pillars around the boundary">${v}</svg>`;
 }
 
-function costTable(c, esc) {
-  return (c.rows.length ? `<table class="mini fence-list"><tbody>${c.rows.map(([a, b, v]) => `<tr><td><b>${esc(a)}</b>${b ? `<small>${esc(b)}</small>` : ''}</td><td class="r"><b>${rupees(v)}</b></td></tr>`).join('')}
-    <tr class="sum"><td><b>Rough total</b><small>About ${rupees(c.perFoot)} for each foot of fence</small></td><td class="r"><b>${rupees(c.total)}</b></td></tr></tbody></table>` : '') +
-    (c.missing.length ? `<p class="hint">${c.rows.length ? 'Not in this total yet' : 'Enter prices to see the cost of'}: ${esc(c.missing.join(', '))}.</p>` : '');
-}
+const rowsHTML = (c, esc) => c.rows.map(([a, b, v]) => `<tr><td><b>${esc(a)}</b>${b ? `<small>${esc(b)}</small>` : ''}</td><td class="r"><b>${rupees(v)}</b></td></tr>`).join('');
 
-export function createFenceUI({ $, esc, toast, fmtLen, lenInputs, readLen, tapeUnit, save, shareText, makePDF }) {
+export function createFenceUI({ $, esc, toast, fmtLen, lenInputs, readLen, save, shareText, makePDF }) {
+  let cur = 0;
   return function open(s, P) {
-    const o = s.fence = { ...FENCE_DEFAULTS, ...(s.fence || {}) };
-    o.gates = o.gates.filter(g => g.side < P.lines.length); o.off = o.off.filter(i => i < P.lines.length);
-    if (o.perKg > 0 && !o.rollKg && o.roll > 0) { o.rollKg = +(o.roll / o.perKg).toFixed(1); o.perKg = 0; }       // older surveys kept metres per kg
-    const len = m => fmtLen(m), body = $('fenceBody');
-    const num = (id, label, v, unit = '', step = '1') => `<label>${label}<span class="unit-in one"><input id="${id}" type="number" inputmode="decimal" min="0" step="${step}" value="${v || ''}" placeholder="0"><i>${unit}</i></span></label>`;
-    const rs = (k, label, ph = '0') => `<label>${label}<span class="unit-in one rs"><i>₹</i><input data-price="${k}" type="number" inputmode="decimal" min="0" step="any" value="${o[k] || ''}" placeholder="${ph || '0'}"></span></label>`;
-    // How a roll is sold: price and unit, then the length and weight written on the roll
-    const sold = (name, by, price, size, kg) => `<div class="sold"><b>${name}</b><div class="grid2">${rs(price, 'Price')}<label>for one<select data-by="${by}">${Object.entries(SOLD_BY).map(([k, t]) => `<option value="${k}" ${o[by] === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-      <label>Length of one roll<span class="len-in"><input data-size="${size}" type="number" inputmode="decimal" min="0" step="any" value="${o[size] ? +(o.rollUnit === 'ft' ? o[size] / FT : o[size]).toFixed(1) : ''}" placeholder="0"><select data-ru aria-label="Unit"><option value="m" ${o.rollUnit === 'm' ? 'selected' : ''}>m</option><option value="ft" ${o.rollUnit === 'ft' ? 'selected' : ''}>ft</option></select></span></label>
-      <label>Weight of one roll<span class="unit-in one"><input data-kg="${kg}" type="number" inputmode="decimal" min="0" step="any" value="${o[kg] || ''}" placeholder="0"><i>kg</i></span></label></div></div>`;
+    const N = P.lines.length, len = m => fmtLen(m), body = $('fenceBody');
+    const fresh = !s.fence, whole = s.fence = { ...FENCE_DEFAULTS, ...(s.fence || {}) };
+    whole.more = whole.more || [];
+    const all = () => [whole, ...whole.more], names = i => `Fence ${i + 1}`;
+    all().forEach((f, i) => { if (i) whole.more[i - 1] = f = { ...FENCE_DEFAULTS, ...f }; f.gates = (f.gates || []).filter(g => g.side < N); f.off = (f.off || []).filter(x => x < N); f.items = f.items || [];
+      if (f.perKg > 0 && !f.rollKg && f.roll > 0) { f.rollKg = +(f.roll / f.perKg).toFixed(1); f.perKg = 0; } });       // older surveys kept metres per kg
+    // Gates marked on the plan belong here too; their place and width are changed on the plan.
+    const plan = (s.features || []).filter(f => f.type === 'gate' && f.on), old = all().flatMap(f => f.gates.filter(g => g.sg));
+    all().forEach(f => { f.gates = f.gates.filter(g => !g.sg); });
+    plan.forEach(f => { const side = P.lines.findIndex(l => l.from === f.on.a); if (side < 0) return; const host = all().find(x => !x.off.includes(side)) || whole;
+      host.gates.push({ side, width: f.on.w, at: f.on.at, sg: f.id, price: old.find(g => g.sg === f.id)?.price || 0 }); });
+    if (cur >= all().length) cur = 0;
+    let o = all()[cur], sig = '';
+    const kinds = Object.entries(KINDS);
+    const num = (k, label, unit = '', step = 'any') => `<label>${label}<span class="unit-in one"><input data-num="${k}" type="number" inputmode="decimal" min="0" step="${step}" value="${o[k] || ''}" placeholder="0"><i>${unit}</i></span></label>`;
+    const step = (k, label, min = 0, max = 20) => `<label>${label}<span class="stepper"><button type="button" data-st="${k}" data-d="-1" data-min="${min}" data-max="${max}" aria-label="One less">−</button><b>${o[k]}</b><button type="button" data-st="${k}" data-d="1" data-min="${min}" data-max="${max}" aria-label="One more">+</button></span></label>`;
+    const size = (k, label) => `<label>${label}${lenInputs('fx_' + k, o[k])}</label>`;
+    const pick = (k, label, list) => `<label>${label}<select data-pick="${k}">${Object.entries(list).map(([v, t]) => `<option value="${v}" ${v === o[k] ? 'selected' : ''}>${esc(t.name || t)}</option>`).join('')}</select></label>`;
+    const tick = (k, label) => `<label class="check"><input type="checkbox" data-tick="${k}" ${o[k] ? 'checked' : ''}> ${label}</label>`;
+    // How a roll is sold, and the length and weight written on it
+    const roll = (name, by, one, kg) => `<div class="sold"><b>${name}</b><div class="grid2">${pick(by, 'Sold by the', SOLD_BY)}
+      <label>Weight of one roll<span class="unit-in one"><input data-num="${kg}" type="number" inputmode="decimal" min="0" step="any" value="${o[kg] || ''}" placeholder="0"><i>kg</i></span></label>
+      <label>Length of one roll<span class="len-in"><input data-size="${one}" type="number" inputmode="decimal" min="0" step="any" value="${o[one] ? +(o.rollUnit === 'ft' ? o[one] / FT : o[one]).toFixed(1) : ''}" placeholder="0"><select data-ru aria-label="Unit"><option value="m" ${o.rollUnit === 'm' ? 'selected' : ''}>m</option><option value="ft" ${o.rollUnit === 'ft' ? 'selected' : ''}>ft</option></select></span></label></div></div>`;
+    const per = b => ({ foot: 'for 1 ft', metre: 'for 1 m', kg: 'for 1 kg', 'cu ft': 'for 1 cu ft', litre: 'for 1 litre' }[b.unit] || `for one ${b.unit}`);
+    const billHTML = list => list.map(b => `<div class="bill"><div class="bill-t"><b>${esc(b.name)}</b><b class="q" data-q="${b.k}"></b></div><small data-w="${b.k}"></small>
+        ${o.priceBy === 'items' ? `<div class="bill-p"><span class="unit-in one rs"><i>₹</i><input data-price="${b.k}" type="number" inputmode="decimal" min="0" step="any" value="${o[b.k] || ''}" placeholder="${b.like && o[b.like] ? o[b.like] : '0'}" aria-label="Price of ${esc(b.name)}"></span><span class="per">${per(b)}</span><b class="a" data-a="${b.k}"></b></div>` : ''}</div>`).join('');
+    const total = list => list.reduce((q, f) => q + fenceCost(f, fenceQuantities(P, f), len).total, 0);
+
     const result = () => {
       const r = fenceQuantities(P, o); save(s);
       $('fxErr').hidden = !r.errors.length; $('fxErr').textContent = r.errors.join(' ');
-      $('fxOut').hidden = !r.run; if (!r.run) return;
-      const rows = fenceRows(o, r, len), main = o.type === 'wall' ? [['Blocks', n0(r.blocks)], ['Length', both(r.run)], ['Pillars', n0(r.posts)]] : [['Pillars', n0(r.posts + r.stays)], o.type === 'mesh' ? ['Mesh to buy', wireLen(o, r.meshLength)] : ['Wire to buy', wireLen(o, r.wireBuy)], ['Each pillar', len(r.postLength)]];
-      const c = fenceCost(o, r); if (c.total) main[2] = ['Rough cost', rupees(c.total)];
-      $('fxCost').innerHTML = costTable(c, esc);
-      $('fxMain').innerHTML = main.map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join('');
+      $('fxOut').hidden = !r.run; $('fxMain').hidden = !r.run; if (!r.run) return;
+      const list = bill(o, r, len), c = fenceCost(o, r, len), q = k => list.find(b => b.k === k)?.qty || 0;
+      const lead = { wire: ['Wire to buy', wireLen(o, r.wireBuy)], mesh: ['Mesh to buy', wireLen(o, r.meshLength || 0)], precast: ['Slabs', n0(q('pSlab'))], wall: ['Blocks', n0(q('pBlock'))], sheet: ['Sheets', n0(q('pSheet'))] }[o.type];
+      $('fxMain').innerHTML = [['Pillars', n0(r.posts + r.stays)], lead, c.total ? [c.missing.length ? 'Cost so far' : 'Rough cost', rupees(c.total)] : ['Fence length', both(r.run)]].map(([a, b]) => `<div><span>${a}</span><b>${b}</b></div>`).join('');
       $('fxBay').innerHTML = sketch(o, r, len); $('fxPlan').innerHTML = planSketch(P, o, r);
-      $('fxRows').innerHTML = rows.map(([a, b, c]) => `<tr><td><b>${esc(a)}</b>${c ? `<small>${esc(c)}</small>` : ''}</td><td class="r"><b>${esc(b)}</b></td></tr>`).join('');
+      const now = o.priceBy + list.map(b => b.k + b.unit).join();
+      if (now !== sig) { sig = now; $('fxBill').innerHTML = billHTML(list);
+        $('fxBill').querySelectorAll('[data-price]').forEach(i => i.oninput = () => { const v = parseFloat(i.value) || 0; if (v < 0) return; o[i.dataset.price] = v; if (i.dataset.price === 'pPost') ['pStay', 'pGatePost'].forEach(k => { const t = $('fxBill').querySelector(`[data-price="${k}"]`); if (t) t.placeholder = v || '0'; }); result(); }); }
+      list.forEach(b => { $('fxBill').querySelector(`[data-q="${b.k}"]`).textContent = b.show; $('fxBill').querySelector(`[data-w="${b.k}"]`).textContent = b.why; const a = $('fxBill').querySelector(`[data-a="${b.k}"]`); if (a) { a.textContent = c.amounts[b.k] ? rupees(c.amounts[b.k]) : b.need && o[b.k] ? b.need : ''; a.classList.toggle('need', !!b.need); } });
+      $('fxLen').textContent = `${both(r.run)} to fence${r.gates ? `, after ${r.gates === 1 ? 'a gate' : `${r.gates} gates`} of ${len(r.gateWidth)} in all` : ''}. ${n0(r.area / FT ** 2)} sq ft of fence.`;
+      $('fxCost').innerHTML = (c.rows.length ? `<table class="mini fence-list"><tbody>${rowsHTML(c, esc)}<tr class="sum"><td><b>${c.missing.length ? 'Total so far' : 'Rough total'}</b><small>About ${rupees(c.perFoot)} for each foot of fence</small></td><td class="r"><b>${rupees(c.total)}</b></td></tr>
+        ${whole.more.length ? `<tr class="sum"><td><b>All ${all().length} fences together</b></td><td class="r"><b>${rupees(total(all()))}</b></td></tr>` : ''}</tbody></table>` : '') + (c.missing.length ? `<p class="hint">${c.rows.length ? 'Not in this total, no price yet' : 'Enter prices to see the cost of'}: ${esc(c.missing.join(', '))}.</p>` : '');
+      // The same boundary with every kind of fence, at the prices entered so far
+      if ($('fxCmp').open) $('fxCmpT').innerHTML = `<table class="mini fence-list"><tbody>${kinds.map(([k, t]) => { const x = { ...o, type: k, priceBy: 'items' }, q2 = fenceQuantities(P, x), k2 = fenceCost(x, q2, len), main = { wire: 'pWire', mesh: 'pMesh', precast: 'pSlab', wall: 'pBlock', sheet: 'pSheet' }[k];
+        return `<tr><td><b>${t}</b><small>${n0(q2.posts + q2.stays)} pillars${k2.missing.length ? `, ${k2.missing.length} prices missing` : ''}</small></td><td class="r"><b>${k2.amounts[main] ? rupees(k2.total) + (k2.missing.length ? ' +' : '') : 'No price yet'}</b></td></tr>`; }).join('')}</tbody></table>`;
       $('fxNot').textContent = LEAVES_OUT(o);
     };
+
+    const sizes = () => {
+      const t = o.type, wall = t === 'wall', L = linesKey(o), top = `Barbed wire lines${isWire(o) ? '' : ' on top'}`;
+      if (t === 'precast') return `<div class="grid2">${step('rows', 'Rows of slabs above ground', 1, 15)}${step('below', 'Rows below ground', 0, 4)}${size('spacing', 'Slab length = pillar gap')}${size('slabH', 'Height of one slab')}${size('slabT', 'Slab thickness')}${size('depth', 'Pillar in the ground')}${step(L, top)}</div>`;
+      return `<div class="grid2">${size('height', `${wall ? 'Wall' : t === 'sheet' ? 'Sheet' : 'Pillar'} height above ground`)}${size('depth', wall ? 'Wall below ground' : 'Pillar in the ground')}${size('spacing', 'Gap between pillars')}${step(L, top, t === 'wire' && !o.cross ? 1 : 0)}
+        ${t === 'mesh' ? pick('meshKind', 'Mesh', MESHES) + step('guys', 'Plain wires to hold it', 0, 6) : ''}${t === 'sheet' ? size('sheetW', 'Width one sheet covers') + step('rails', 'Rows of cross pipe', 1, 6) : ''}</div>
+        ${wall ? pick('block', 'Wall made of', BLOCKS) + `<details class="slope"><summary>Foundation, pillars and finish</summary><div class="grid2">${size('trench', 'Trench width')}${size('bed', 'Concrete bed under the wall')}${step('beams', 'Concrete belt beams', 0, 3)}${size('beamH', 'Height of one beam')}${o.onSite ? size('col', 'Pillar thickness') + size('pad', 'Pillar footing, each side') : ''}</div>${tick('onSite', 'Cast the pillars on site')}${tick('plaster', 'Plaster both faces')}${tick('paint', 'Paint both faces')}</details>` : ''}`;
+    };
     const draw = () => {
-      const wall = o.type === 'wall', L = wall ? 'wallLines' : 'lines';
+      sig = ''; const wall = o.type === 'wall', wires = isWire(o) || o[linesKey(o)] > 0;
       body.innerHTML = `
-        <div class="seg three-way">${Object.entries(KIND).map(([k, t]) => `<button data-kind="${k}" aria-selected="${k === o.type}">${t}</button>`).join('')}</div>
+        ${whole.more.length ? `<div class="chips">${all().map((f, i) => `<button data-fence="${i}" class="${i === cur ? 'on' : ''}">${names(i)}: ${KINDS[f.type]}</button>`).join('')}</div>` : ''}
+        <div class="kinds">${kinds.map(([k, t]) => `<button data-kind="${k}" aria-selected="${k === o.type}">${t}</button>`).join('')}</div>
         <div class="fence-main" id="fxMain"></div>
-        ${o.type === 'mesh' || o[L] ? `<div class="wire-unit"><span>Show ${o.type === 'mesh' ? 'mesh and wire' : 'wire'} in</span><div class="seg two-way">${[['ft', 'Feet'], ['m', 'Metres']].map(([k, t]) => `<button data-wu="${k}" aria-selected="${k === o.wireUnit}">${t}</button>`).join('')}</div></div>` : ''}
-        <div class="card"><div id="fxBay"></div>
-          <div class="grid2"><label>${wall ? 'Wall' : 'Pillar'} height above ground${lenInputs('fxH', o.height)}</label><label>${wall ? 'Wall below ground' : 'Pillar in the ground'}${lenInputs('fxD', o.depth)}</label>
-          <label>Gap between pillars${lenInputs('fxS', o.spacing)}</label>
-          <label>Lines of wire${wall ? ' on top' : ''}<span class="stepper"><button type="button" data-step="-1" aria-label="One line less">−</button><b id="fxN">${o[L]}</b><button type="button" data-step="1" aria-label="One line more">+</button></span></label></div>
-          ${wall ? `<label>Wall made of<select id="fxB">${Object.entries(BLOCKS).map(([k, b]) => `<option value="${k}" ${k === o.block ? 'selected' : ''}>${b.name}</option>`).join('')}</select></label>` : `<label class="check"><input type="checkbox" id="fxStay" ${o.stays ? 'checked' : ''}> Add support pillars at corners and gates</label>`}
+        ${o.type === 'mesh' || wires ? `<div class="wire-unit"><span>Show ${o.type === 'mesh' ? 'mesh and wire' : 'wire'} in</span><div class="seg two-way">${[['ft', 'Feet'], ['m', 'Metres']].map(([k, t]) => `<button data-wu="${k}" aria-selected="${k === o.wireUnit}">${t}</button>`).join('')}</div></div>` : ''}
+        <div class="card"><div id="fxBay"></div>${sizes()}
+          ${wall ? '' : pick('postKind', 'Pillars', POSTS)}
+          ${o.type === 'wire' ? tick('cross', 'Two cross wires (X) between pillars') : ''}${isWire(o) ? tick('stays', 'Support pillars at corners and gates') : ''}
+          ${wall ? '' : tick('concrete', 'Fix the pillars in concrete') + `<div class="grid2">${size('hole', 'Width of the hole')}${o.concrete ? size('post', 'Pillar thickness') : ''}</div>`}
         </div>
-        <h2 class="sec">Prices</h2>
-        <div class="card"><p class="hint" style="margin-top:0">Type what your shop charges. Leave empty what you do not need.</p>
-          <div class="grid2">${rs('pPost', wall ? 'One pillar' : 'One pillar')}${wall ? rs('pBlock', 'One block or brick') : o.stays ? rs('pStay', 'One support pillar', o.pPost ? String(o.pPost) : '') : ''}</div>
-          ${o.type === 'mesh' ? sold('Chain link mesh', 'meshBy', 'pMesh', 'meshRoll', 'meshKg') : ''}
-          ${o[L] ? sold('Barbed wire', 'wireBy', 'pWire', 'roll', 'rollKg') : ''}
-          ${o.type === 'mesh' || o[L] ? `<label class="check"><input type="checkbox" id="fxWhole" ${o.wholeRolls ? 'checked' : ''}> The shop sells full rolls only</label>` : ''}
-          <div class="grid2">${wall || o.concrete ? rs('pCement', 'One bag of cement') + rs('pSand', 'Sand, per cu ft') + (wall ? '' : rs('pStone', 'Stone chips, per cu ft')) : ''}${o.gates.length ? rs('pGate', 'One gate') : ''}${rs('pLabour', 'Labour, per foot of fence')}${rs('pOther', 'Transport and other')}</div></div>
-        <div id="fxCost"></div>
         <h2 class="sec">Gates</h2>
-        <div class="card">${o.gates.map((g, i) => `<div class="gate"><label>On side<select data-gs="${i}">${P.lines.map((l, j) => `<option value="${j}" ${j === g.side ? 'selected' : ''}>${esc(l.from)}–${esc(l.to)}</option>`).join('')}</select></label><label>Width${lenInputs('fxG' + i, g.width)}</label><button class="btn sm" data-gx="${i}" aria-label="Remove this gate">✕</button></div>`).join('')}
-          <button class="btn wide" id="fxGate">Add a gate</button></div>
+        <div class="card">${o.gates.map((g, i) => `<div class="gate-box"><div class="gate"><label>On side<select data-gs="${i}" ${g.sg ? 'disabled' : ''}>${P.lines.map((l, j) => `<option value="${j}" ${j === g.side ? 'selected' : ''}>${esc(l.from)}–${esc(l.to)}</option>`).join('')}</select></label><label>Width${g.sg ? `<b class="fixed">${len(g.width)}</b>` : lenInputs('fxG' + i, g.width)}</label>${g.sg ? '<span></span>' : `<button class="btn sm" data-gx="${i}" aria-label="Remove this gate">✕</button>`}</div>
+            <div class="grid2"><label>From corner ${esc(P.lines[g.side].from)}${g.sg ? `<b class="fixed">${len(g.at)}</b>` : lenInputs('fxA' + i, g.at)}</label><label>Price of this gate<span class="unit-in one rs"><i>₹</i><input data-gp="${i}" type="number" inputmode="decimal" min="0" step="any" value="${g.price || ''}" placeholder="${o.pGate || 0}"></span></label></div>${g.sg ? '<p class="hint">Marked on the plan. Move it there, under Add to the plan.</p>' : ''}</div>`).join('')}
+          <button class="btn wide" id="fxGate">Add a gate</button><p class="hint">To show a gate on the survey, mark it under <b>Add to the plan</b>. It then appears here by itself.</p></div>
         <h2 class="sec">Sides to fence</h2>
-        <div class="card"><p class="hint" style="margin-top:0">Untick a side that already has a wall or fence.</p><div class="sides">${P.lines.map((l, i) => `<label class="check"><input type="checkbox" data-side="${i}" ${o.off.includes(i) ? '' : 'checked'}><span>${esc(l.from)}–${esc(l.to)}<small>${len(l.arc ?? l.length)}</small></span></label>`).join('')}</div></div>
+        <div class="card"><p class="hint" style="margin-top:0">Untick a side that already has a wall, or that gets another kind of fence.</p><div class="sides">${P.lines.map((l, i) => { const other = all().findIndex((f, j) => j !== cur && !f.off.includes(i)); return `<label class="check"><input type="checkbox" data-side="${i}" ${o.off.includes(i) ? '' : 'checked'}><span>${esc(l.from)}–${esc(l.to)}<small>${len(l.arc ?? l.length)}${o.off.includes(i) && other >= 0 ? `, ${names(other)}` : ''}</small></span></label>`; }).join('')}</div>
+          <div class="btn-grid"><button class="btn ${cur ? '' : 'span'}" id="fxAdd">Another kind of fence for other sides</button>${cur ? `<button class="btn danger" id="fxDel">Remove ${names(cur)}</button>` : ''}</div></div>
         <div class="warnbox" id="fxErr" hidden></div>
-        <div id="fxOut"><h2 class="sec">What you need</h2>
-          <div class="card"><div id="fxPlan"></div><p class="hint" style="margin:6px 0 0">Black dots are pillars. Gates are drawn in the middle of their side; moving one can change the count by a pillar or two.</p></div>
-          <table class="mini fence-list"><tbody id="fxRows"></tbody></table><p class="hint" id="fxNot"></p>
-          <div class="btn-grid"><button class="btn primary" id="fxPdf">Save list as PDF</button><button class="btn" id="fxShare">Send as text</button></div></div>
-        <h2 class="sec">Extra and concrete</h2>
-        <div class="card"><div class="grid2">${num('fxE', 'Extra for waste and joints', o.extra, '%')}</div>
-          ${wall ? '' : `<label class="check"><input type="checkbox" id="fxC" ${o.concrete ? 'checked' : ''}> Fix the pillars in concrete</label>${o.concrete ? `<div class="grid2"><label>Pillar thickness${lenInputs('fxP', o.post)}</label><label>Width of the hole${lenInputs('fxW', o.hole)}</label></div>` : ''}`}</div>`;
-      body.querySelectorAll('[data-kind]').forEach(b => b.onclick = () => { o.type = b.dataset.kind; draw(); });
-      const lenOn = (key, fn, min = 0) => body.querySelectorAll(`[data-len="${key}"]`).forEach(i => i.oninput = () => { const v = readLen(key); if (v >= min && v < 1000) { fn(v); result(); } });
-      lenOn('fxH', v => { o.height = v; }, .1); lenOn('fxD', v => { o.depth = v; }); lenOn('fxS', v => { o.spacing = v; }, .3);
-      lenOn('fxP', v => { o.post = v; }, .01); lenOn('fxW', v => { o.hole = v; }, .01);
-      o.gates.forEach((g, i) => lenOn('fxG' + i, v => { g.width = v; }, .1));
-      body.querySelectorAll('[data-step]').forEach(b => b.onclick = e => { e.preventDefault(); o[L] = Math.max(o.type === 'wire' ? 1 : 0, Math.min(20, o[L] + +b.dataset.step)); draw(); });
-      const n = (id, k) => { if ($(id)) $(id).oninput = e => { const v = parseFloat(e.target.value) || 0; if (v >= 0) { o[k] = k === 'extra' ? Math.min(100, v) : v; result(); } }; };
-      n('fxE', 'extra');
-      const amount = (sel, key, fn = v => v) => body.querySelectorAll(sel).forEach(i => i.oninput = () => { const v = parseFloat(i.value) || 0; if (v >= 0) { o[i.dataset[key]] = fn(v); if (i.dataset[key] === 'pPost') { const t = body.querySelector('[data-price="pStay"]'); if (t) t.placeholder = v || '0'; } result(); } });
-      amount('[data-price]', 'price'); amount('[data-kg]', 'kg'); amount('[data-size]', 'size', v => o.rollUnit === 'ft' ? v * FT : v);
-      body.querySelectorAll('[data-by]').forEach(b => b.onchange = () => { o[b.dataset.by] = b.value; result(); });
-      body.querySelectorAll('[data-ru]').forEach(b => b.onchange = () => { o.rollUnit = b.value; draw(); });
-      body.querySelectorAll('[data-wu]').forEach(b => b.onclick = () => { o.wireUnit = b.dataset.wu; body.querySelectorAll('[data-wu]').forEach(x => x.setAttribute('aria-selected', x === b)); result(); });
-      if ($('fxWhole')) $('fxWhole').onchange = e => { o.wholeRolls = e.target.checked; result(); };
-      if ($('fxB')) $('fxB').onchange = e => { o.block = e.target.value; result(); };
-      if ($('fxStay')) $('fxStay').onchange = e => { o.stays = e.target.checked; draw(); };
-      if ($('fxC')) $('fxC').onchange = e => { o.concrete = e.target.checked; draw(); };
-      body.querySelectorAll('[data-side]').forEach(b => b.onchange = () => { const i = +b.dataset.side; o.off = o.off.filter(x => x !== i); if (!b.checked) o.off.push(i); result(); });
-      body.querySelectorAll('[data-gs]').forEach(b => b.onchange = () => { o.gates[+b.dataset.gs].side = +b.value; result(); });
-      body.querySelectorAll('[data-gx]').forEach(b => b.onclick = () => { o.gates.splice(+b.dataset.gx, 1); draw(); });
-      $('fxGate').onclick = () => { const i = P.lines.reduce((m, l, j) => o.off.includes(j) || (l.arc ?? l.length) <= (P.lines[m] ? P.lines[m].arc ?? P.lines[m].length : 0) ? m : j, -1); if (i < 0) return toast('Choose a side to fence first.'); o.gates.push({ side: i, width: 3.6576 }); draw(); };
-      const list = () => { const r = fenceQuantities(P, o); return { r, rows: fenceRows(o, r, len) }; };
-      const costText = () => { const c = fenceCost(o, fenceQuantities(P, o)); return c.total ? `\nCost\n${c.rows.map(([a, b, v]) => `${a}: ${rupees(v)}${b ? ` (${b})` : ''}`).join('\n')}\nRough total: ${rupees(c.total)}\n${c.missing.length ? `Not in this total: ${c.missing.join(', ')}\n` : ''}\n` : ''; };
-      $('fxShare').onclick = () => shareText(`${KIND[o.type]} for ${s.project.name || 'the plot'}`, list().rows.map(([a, b, c]) => `${a}: ${b}${c ? ` (${c})` : ''}`).join('\n') + '\n' + costText() + LEAVES_OUT(o));
-      const costPdf = () => { const c = fenceCost(o, fenceQuantities(P, o)); return c.total ? `<div class="keep"><h3>Rough cost</h3><table class="tbl big"><thead><tr><th>Item</th><th>Quantity and price</th><th>Amount</th></tr></thead><tbody>${c.rows.map(([a, b, v]) => `<tr><td class="b">${esc(a)}</td><td>${esc(b)}</td><td class="r b">${rupees(v)}</td></tr>`).join('')}<tr><td class="b" colspan="2">Rough total, about ${rupees(c.perFoot)} for each foot of fence</td><td class="r b">${rupees(c.total)}</td></tr></tbody></table>${c.missing.length ? `<p class="note">Not in this total: ${esc(c.missing.join(', '))}.</p>` : ''}</div>` : ''; };
-      $('fxPdf').onclick = () => { const { r, rows } = list();
-        makePDF(`<div class="page sched"><div class="sch-head"><div><b>${KIND[o.type].toUpperCase()}: MATERIAL LIST</b><span>${esc(s.project.name || 'Untitled parcel')}</span></div></div>
-          <h3>What is needed</h3><table class="tbl big"><thead><tr><th>Item</th><th>Quantity</th><th>Details</th></tr></thead><tbody>${rows.map(([a, b, c]) => `<tr><td class="b">${esc(a)}</td><td class="r b">${esc(b)}</td><td>${esc(c)}</td></tr>`).join('')}</tbody></table>
-          ${costPdf()}
-          <p class="note">${LEAVES_OUT(o)} Quantities are an estimate from the surveyed boundary.</p>
-          <div class="fence-pics keep"><h3>One bay, and pillars around the boundary</h3><div class="pic">${sketch(o, r, len)}</div><div class="pic">${planSketch(P, o, r)}</div></div>
-          <h3>Sides</h3><table class="tbl"><thead><tr><th>Side</th><th>Length</th><th>Gates</th><th>Fenced length</th><th>Gaps between pillars</th></tr></thead><tbody>${r.sides.map(x => `<tr><td class="c b">${esc(x.name)}</td><td class="r">${len(x.length)}</td><td class="c">${x.gates.length ? x.gates.map(g => len(g.width)).join(', ') : '—'}</td><td class="r">${len(x.net)}</td><td class="r">${x.runs * x.bays || '—'}</td></tr>`).join('')}</tbody></table></div>`,
-          `${s.project.name || 'Plot'} - ${KIND[o.type]} material list`, 'Fence material list'); };
+        <div id="fxOut"><h2 class="sec">Materials and prices</h2>
+          <p class="hint" id="fxLen"></p>
+          <div class="card">${pick('priceBy', 'How will you pay?', PRICE_BY)}${o.priceBy !== 'items' ? `<label>Contractor’s price, ${o.priceBy === 'ft' ? 'each foot' : 'each sq ft'}, with material and fixing<span class="unit-in one rs"><i>₹</i><input data-num="pRate" type="number" inputmode="decimal" min="0" step="any" value="${o.pRate || ''}" placeholder="0"></span></label>` : ''}
+            ${o.type === 'mesh' ? roll(MESHES[o.meshKind], 'meshBy', 'meshRoll', 'meshKg') : ''}${wires || (o.cross && o.type === 'wire') ? roll('Barbed wire', 'wireBy', 'roll', 'rollKg') : ''}${o.type === 'mesh' || wires ? tick('wholeRolls', 'The shop sells full rolls only') : ''}
+            <div class="grid2">${num('extra', 'Extra for waste and joints', '%')}</div></div>
+          <div class="card" id="fxBill"></div>
+          <div class="card"><b>Your own items</b><p class="hint" style="margin:4px 0">Anything not listed: name board, lights, water, cleaning the line…</p>
+            ${o.items.map((x, i) => `<div class="own"><input data-on="${i}" value="${esc(x.name || '')}" placeholder="Item" aria-label="Item"><input data-oq="${i}" type="number" inputmode="decimal" min="0" step="any" value="${x.qty || ''}" placeholder="Qty" aria-label="Quantity"><input data-op="${i}" type="number" inputmode="decimal" min="0" step="any" value="${x.price || ''}" placeholder="₹ each" aria-label="Price each"><button class="btn sm" data-ox="${i}" aria-label="Remove">✕</button></div>`).join('')}
+            <button class="btn wide" id="fxOwn">Add an item</button>
+            <div class="grid2">${num('pOther', 'Transport and other', '₹')}${num('tax', 'Tax (GST)', '%')}</div></div>
+          <h2 class="sec">Rough cost</h2><div id="fxCost"></div>
+          <details class="slope" id="fxCmp"><summary>Compare all kinds of fence</summary><div id="fxCmpT"></div><p class="hint">Uses the prices you have entered. A + means some prices are still missing.</p></details>
+          <h2 class="sec">Pillars around the boundary</h2><div class="card"><div id="fxPlan"></div><p class="hint" style="margin:6px 0 0">Black dots are pillars, orange lines are gates.</p></div>
+          <p class="hint" id="fxNot"></p>
+          <div class="btn-grid"><button class="btn primary" id="fxPdf">Save list as PDF</button><button class="btn" id="fxShare">Send as text</button></div></div>`;
+      const on = (sel, ev, fn) => body.querySelectorAll(sel).forEach(e => { e[ev] = x => fn(e, x); }), val = e => Math.max(0, parseFloat(e.value) || 0);
+      const lenOn = (key, fn, min = 0) => on(`[data-len="${key}"]`, 'oninput', () => { const v = readLen(key); if (v >= min && v < 1000) { fn(v); result(); } });
+      on('[data-kind]', 'onclick', e => { o.type = e.dataset.kind; const y = scrollY; draw(); scrollTo(0, y); });
+      on('[data-fence]', 'onclick', e => { cur = +e.dataset.fence; o = all()[cur]; draw(); });
+      on('[data-wu]', 'onclick', e => { o.wireUnit = e.dataset.wu; body.querySelectorAll('[data-wu]').forEach(x => x.setAttribute('aria-selected', x === e)); result(); });
+      for (const [k, min] of Object.entries({ height: .1, depth: 0, spacing: .3, slabH: .05, slabT: .01, sheetW: .1, trench: 0, bed: 0, beamH: .02, col: .05, pad: 0, post: .01, hole: .01 })) lenOn('fx_' + k, v => { o[k] = v; }, min);
+      on('[data-num]', 'oninput', e => { o[e.dataset.num] = e.dataset.num === 'extra' || e.dataset.num === 'tax' ? Math.min(100, val(e)) : val(e); result(); });
+      on('[data-size]', 'oninput', e => { o[e.dataset.size] = o.rollUnit === 'ft' ? val(e) * FT : val(e); result(); });
+      on('[data-ru]', 'onchange', e => { o.rollUnit = e.value; draw(); });
+      on('[data-pick]', 'onchange', e => { o[e.dataset.pick] = e.value; draw(); });
+      on('[data-tick]', 'onchange', e => { o[e.dataset.tick] = e.checked; const open = body.querySelector('details.slope')?.open; draw(); if (open && wall) body.querySelector('details.slope').open = true; });
+      on('[data-st]', 'onclick', (e, x) => { x.preventDefault(); const k = e.dataset.st, was = o[k], now = Math.max(+e.dataset.min, Math.min(+e.dataset.max, was + +e.dataset.d)); o[k] = now; e.parentElement.querySelector('b').textContent = now; if (!was !== !now && k === linesKey(o)) draw(); else result(); });
+      o.gates.forEach((g, i) => { if (g.sg) return; lenOn('fxG' + i, v => { g.width = v; }, .1); lenOn('fxA' + i, v => { g.at = v; }); });
+      on('[data-gs]', 'onchange', e => { o.gates[+e.dataset.gs].side = +e.value; draw(); });
+      on('[data-gx]', 'onclick', e => { o.gates.splice(+e.dataset.gx, 1); draw(); });
+      on('[data-gp]', 'oninput', e => { o.gates[+e.dataset.gp].price = val(e); result(); });
+      on('[data-side]', 'onchange', e => { const i = +e.dataset.side; o.off = o.off.filter(x => x !== i); if (!e.checked) o.off.push(i); else all().forEach((f, j) => { if (j !== cur && !f.off.includes(i)) f.off.push(i); }); result(); });
+      on('[data-on]', 'oninput', e => { o.items[+e.dataset.on].name = e.value; result(); });
+      on('[data-oq]', 'oninput', e => { o.items[+e.dataset.oq].qty = val(e); result(); });
+      on('[data-op]', 'oninput', e => { o.items[+e.dataset.op].price = val(e); result(); });
+      on('[data-ox]', 'onclick', e => { o.items.splice(+e.dataset.ox, 1); draw(); });
+      $('fxOwn').onclick = () => { o.items.push({ name: '', qty: 1, price: 0 }); draw(); body.querySelector(`[data-on="${o.items.length - 1}"]`).focus(); };
+      $('fxCmp').ontoggle = () => result();
+      $('fxAdd').onclick = () => { if (all().length >= 6) return toast('Six kinds are the most.'); const used = P.lines.map((_, i) => all().some(f => !f.off.includes(i)));
+        const f = { ...JSON.parse(JSON.stringify(o)), more: undefined, gates: [], items: [], pOther: 0, type: o.type === 'wire' ? 'precast' : 'wire', off: used.map((u, i) => u ? i : -1).filter(i => i >= 0) }; delete f.more;
+        whole.more.push(f); cur = all().length - 1; o = f; draw(); scrollTo(0, 0); toast(used.every(Boolean) ? 'Tick the sides for this fence. They move over from the other one.' : 'This fence takes the sides that were left.', 4500); };
+      if ($('fxDel')) $('fxDel').onclick = () => { whole.more.splice(cur - 1, 1); cur = 0; o = whole; draw(); scrollTo(0, 0); toast('Removed. Tick its sides again if this fence should cover them.', 4000); };
+      $('fxGate').onclick = () => { const i = P.lines.reduce((m, l, j) => o.off.includes(j) || (l.arc ?? l.length) <= (P.lines[m] ? P.lines[m].arc ?? P.lines[m].length : 0) ? m : j, -1); if (i < 0) return toast('Choose a side to fence first.'); o.gates.push({ side: i, width: 3.6576, at: 0, price: 0 }); draw(); };
+      const parts = () => all().map((f, i) => { const r = fenceQuantities(P, f); return { f, r, i, list: bill(f, r, len), c: fenceCost(f, r, len) }; }).filter(x => x.r.run), title = x => `${whole.more.length ? names(x.i) + ': ' : ''}${KINDS[x.f.type]}`, sum = p => p.length > 1 && p.some(x => x.c.total) ? rupees(p.reduce((q, x) => q + x.c.total, 0)) : '';
+      $('fxShare').onclick = () => { const p = parts(); shareText(`Fence for ${s.project.name || 'the plot'}`, p.map(x => `${title(x)}, ${both(x.r.run)}\n${x.list.map(b => `${b.name}: ${b.show}${b.why ? ` (${b.why})` : ''}`).join('\n')}${x.c.total ? `\n\nCost\n${x.c.rows.map(([a, b, v]) => `${a}: ${rupees(v)}${b ? ` (${b})` : ''}`).join('\n')}\nRough total: ${rupees(x.c.total)}` : ''}${x.c.missing.length ? `\nNo price yet: ${x.c.missing.join(', ')}` : ''}`).join('\n\n') + (sum(p) ? `\n\nAll fences together: ${sum(p)}` : '')); };
+      $('fxPdf').onclick = () => { const p = parts();
+        makePDF(p.map(x => `<div class="page sched"><div class="sch-head"><div><b>${title(x).toUpperCase()}</b><span>${esc(s.project.name || 'Untitled parcel')}</span></div></div>
+          <h3>What is needed</h3><table class="tbl big"><thead><tr><th>Item</th><th>Quantity</th><th>Details</th></tr></thead><tbody><tr><td class="b">Fence length</td><td class="r b">${both(x.r.run)}</td><td>${x.r.sides.length} side${x.r.sides.length > 1 ? 's' : ''}, ${n0(x.r.area / FT ** 2)} sq ft of fence${x.r.gates ? `, without ${x.r.gates} gate${x.r.gates > 1 ? 's' : ''} of ${len(x.r.gateWidth)} in all` : ''}</td></tr>${x.list.map(b => `<tr><td class="b">${esc(b.name)}</td><td class="r b">${esc(b.show)}</td><td>${esc(b.why)}</td></tr>`).join('')}</tbody></table>
+          ${x.c.rows.length ? `<div class="keep"><h3>Rough cost</h3><table class="tbl big"><thead><tr><th>Item</th><th>Quantity and price</th><th>Amount</th></tr></thead><tbody>${x.c.rows.map(([a, b, v]) => `<tr><td class="b">${esc(a)}</td><td>${esc(b)}</td><td class="r b">${rupees(v)}</td></tr>`).join('')}<tr><td class="b" colspan="2">${x.c.missing.length ? 'Total so far' : 'Rough total'}, about ${rupees(x.c.perFoot)} for each foot of fence</td><td class="r b">${rupees(x.c.total)}</td></tr>${x === p.at(-1) && sum(p) ? `<tr><td class="b" colspan="2">All fences together</td><td class="r b">${sum(p)}</td></tr>` : ''}</tbody></table>${x.c.missing.length ? `<p class="note">Not in this total, no price yet: ${esc(x.c.missing.join(', '))}.</p>` : ''}</div>` : ''}
+          <p class="note">${LEAVES_OUT(x.f)}</p>
+          <div class="fence-pics keep"><h3>One bay, and pillars around the boundary</h3><div class="pic">${sketch(x.f, x.r, len)}</div><div class="pic">${planSketch(P, x.f, x.r)}</div></div>
+          <h3>Sides</h3><table class="tbl"><thead><tr><th>Side</th><th>Length</th><th>Gates</th><th>Fenced length</th><th>Gaps between pillars</th></tr></thead><tbody>${x.r.sides.map(q => `<tr><td class="c b">${esc(q.name)}</td><td class="r">${len(q.length)}</td><td class="c">${q.gates.length ? q.gates.map(g => `${len(g.width)}, ${len(g.start)} from ${esc(q.name.split('–')[0])}`).join('; ') : '—'}</td><td class="r">${len(q.net)}</td><td class="r">${q.bays || '—'}</td></tr>`).join('')}</tbody></table></div>`).join(''),
+          `${s.project.name || 'Plot'} - fence material list`, 'Fence material list'); };
       result();
     };
     draw();

@@ -42,6 +42,28 @@ export function obstacles(features, stations, pl) {
 }
 export const blocked = (a, b, rings) => rings.some(r => inside({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, r) || r.some((p, i) => { const q = r[(i + 1) % r.length], s = (u, v, w) => (v.x - u.x) * (w.y - u.y) - (v.y - u.y) * (w.x - u.x); return s(a, b, p) * s(a, b, q) < 0 && s(p, q, a) * s(p, q, b) < 0; }));
 
+// ---- Gates stand on the boundary: f.on = { a: corner the side starts at, at: distance from it (m), w: width (m) } ----
+const sidePts = (a, stations) => { const k = stations.findIndex(s => s.id === a); if (k < 0) return null; const ring = G.outline(stations), pts = ring.filter(p => p.side === k); pts.push(stations[(k + 1) % stations.length]); return pts; };
+export const sideLength = (a, stations) => { const p = sidePts(a, stations); return p ? lineLength(p) : 0; };
+export function gatePts(on, stations) {
+  const p = sidePts(on.a, stations); if (!p) return null;
+  const L = lineLength(p), at = d => { let u = Math.max(0, Math.min(L, d)); for (let i = 1; i < p.length; i++) { const s = G.inverse(p[i - 1].lat, p[i - 1].lon, p[i].lat, p[i].lon).s; if (u <= s || i === p.length - 1) { const t = s ? Math.min(1, u / s) : 0; return { lat: p[i - 1].lat + (p[i].lat - p[i - 1].lat) * t, lon: p[i - 1].lon + (p[i].lon - p[i - 1].lon) * t }; } u -= s; } };
+  return [at(on.at), at(on.at + on.w)];
+}
+// The place on the boundary closest to a point: { a, at, d }
+export function onBoundary(p, stations) {
+  const pl = G.localPlane(stations), P0 = pl.project(p.lat, p.lon); let best = null;
+  stations.forEach(s => { const q = sidePts(s.id, stations).map(x => pl.project(x.lat, x.lon)); let run = 0;
+    for (let i = 1; i < q.length; i++) { const dx = q[i].x - q[i - 1].x, dy = q[i].y - q[i - 1].y, L = Math.hypot(dx, dy) || 1e-9, t = Math.max(0, Math.min(1, ((P0.x - q[i - 1].x) * dx + (P0.y - q[i - 1].y) * dy) / L / L)), d = Math.hypot(P0.x - q[i - 1].x - t * dx, P0.y - q[i - 1].y - t * dy); if (!best || d < best.d) best = { a: s.id, at: run + t * L, d }; run += L; } });
+  return best;
+}
+export const middle = pts => ({ lat: (pts[0].lat + pts[1].lat) / 2, lon: (pts[0].lon + pts[1].lon) / 2 });
+// Gates follow the boundary when it is corrected, and a road that starts at a gate follows the gate.
+export function settle(features, stations) {
+  (features || []).forEach(f => { if (f.type === 'gate' && f.on) { const p = gatePts(f.on, stations); if (p) f.pts = p; } });
+  (features || []).forEach(f => { if (f.from && f.pts?.length) { const g = features.find(x => x.id === f.from && x.type === 'gate'); if (g?.pts) f.pts[0] = middle(g.pts); else delete f.from; } });
+}
+
 // Reference point of an object. Taped objects follow their corners when the boundary is corrected later.
 export function anchor(f, stations) {
   if (f.gaps) { const g = fromGaps(f, f.gaps, stations); if (g && g.off < .05) return g.p; }
@@ -160,6 +182,8 @@ export function describe(survey) {
     if (t.geom === 'line' || t.geom === 'poly') {
       o.pts = t.geom === 'line' ? linePts(f) : f.pts; o.length = lineLength(t.geom === 'poly' ? [...f.pts, f.pts[0]] : o.pts);
       if (t.geom === 'poly') o.area = polyArea(f.pts);
+      if (f.type === 'gate' && f.on) { const k = survey.stations.findIndex(s => s.id === f.on.a); if (k >= 0) { o.side = `${f.on.a}–${survey.stations[(k + 1) % survey.stations.length].id}`; o.length = f.on.w; } }
+      if (t.w) o.wide = f.w || t.w;
       if (f.type === 'slope' && f.fall > 0) o.grade = f.fall / o.length * 100;
     } else {
       o.c = centre(f, survey.stations); Object.assign(o, dims(f));
