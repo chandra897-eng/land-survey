@@ -92,6 +92,9 @@ To delete something, tap it on the map and tap the **bin**. When you draw a wall
 the first point, the button changes to **Join to the first point and finish**. In the boundary survey, when you are back near corner A
 the app offers **Finish: join** the last corner to A, so A is never marked twice.
 
+The PDF shows the **location coordinates** of the plot on page 1 (its centre, or corner A when the centre falls outside the plot).
+Tapping them opens the place in Google Maps. Every corner's latitude and longitude is in the station coordinate schedule.
+
 ### Grass
 
 Choose **Grass, lawn** and the app asks whether to cover the **full boundary** or **only a part**. Full boundary grass stays under

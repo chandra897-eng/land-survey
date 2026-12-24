@@ -1,6 +1,6 @@
 // Survey report: A4 boundary plan (SVG, drawn to scale on the UTM grid) + coordinate & line schedules.
 import { AREA_UNITS, FT, fmtBearing, fmtAngle, fmtLatLonDMS, fmtNum, toUTM, quickDist, ACC_TO_SIGMA, SIGMA_TO_R95, dms } from './geo.js';
-import { describe } from './features.js';
+import { describe, isInside } from './features.js';
 import { drawSymbol, iconSVG, lineSVG, areaSVG, groundSVG, lettering } from './symbols.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -281,12 +281,13 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
   });
 
   // Title block
-  const p = survey.project;
+  const p = survey.project, loc = plotLocation(survey.stations);
   const rows = [
     [['PROJECT', p.name || '—', 2], ['DRAWING NO.', drawingNo(survey), 1]],
     [['CLIENT / OWNER', p.client || '—', 1], ['LOCATION', p.location || '—', 1], ['SURVEY / PLOT NO.', p.surveyNo || '—', 1]],
     [['DATUM', 'WGS 84', 1], ['PROJECTION', `UTM Zone ${P.zone}${P.hemi}`, 1], work ? ['INSTRUMENT', instrument(survey), 1] : ['METHOD', survey.practice ? 'Simulated (practice)' : methodText(survey), 1]],
     [['DATE OF SURVEY', fmtDate(surveySpan(survey).start), 1], ['TIME OF SURVEY (IST, UTC+05:30)', fmtSpanIST(survey), 2]],
+    [[`LOCATION COORDINATES, ${loc.at.toUpperCase()} (LATITUDE, LONGITUDE · WGS 84)`, `${loc.dms}   (${loc.text})`, 1, loc]],
   ];
   const rh = tb.h / rows.length;
   s += `<rect x="0.5" y="${tb.y}" width="${W - 1}" height="${tb.h}" fill="none" stroke="#000" stroke-width="0.35"/>`;
@@ -294,14 +295,16 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
     const y = tb.y + ri * rh;
     if (ri) s += `<line x1="0.5" y1="${y}" x2="${W - 0.5}" y2="${y}" stroke="#000" stroke-width="0.2"/>`;
     const units = row.reduce((a, c) => a + c[2], 0); let x = 0.5;
-    row.forEach(([label, val, span], ci) => {
+    row.forEach(([label, val, span, link], ci) => {
       const w = (W - 1) * span / units;
       if (ci) s += `<line x1="${x}" y1="${y}" x2="${x}" y2="${y + rh}" stroke="#000" stroke-width="0.2"/>`;
       if (ri === 0 && ci === 0 && cfg.company) {
         s += `<text x="${x + 2}" y="${y + rh / 2 + 1.5}" font-size="4" font-weight="700">${esc(cfg.company)}</text>`;
       } else {
         s += `<text x="${x + 1.6}" y="${y + 3.4}" font-size="1.6" fill="#445">${esc(label)}</text>`;
-        s += `<text x="${x + 1.6}" y="${y + rh - 2.6}" font-size="2.6" font-weight="600">${esc(truncate(val, Math.floor(w / 1.45)))}</text>`;
+        const dx = link ? 4.2 : 0;
+        if (link) s += `<g data-link="${esc(link.url)}" data-text="${esc(link.text)}"><rect x="${x}" y="${y}" width="${w}" height="${rh}" fill="none"/><path transform="translate(${x + 3.1} ${y + rh - 2.2})" d="M0 0C-.7-1.1-1.4-1.8-1.4-2.8a1.4 1.4 0 0 1 2.8 0C1.4-1.8.7-1.1 0 0z" fill="#c00000"/><circle cx="${x + 3.1}" cy="${y + rh - 5}" r=".5" fill="#fff"/></g>`;
+        s += `<text x="${x + 1.6 + dx}" y="${y + rh - 2.6}" font-size="2.6" font-weight="600">${esc(truncate(val, Math.floor(w / 1.45)))}</text>`;
       }
       x += w;
     });
@@ -321,11 +324,20 @@ function watermarkSVG(W, H) {
   return `<text x="${W / 2}" y="${H / 2}" font-size="13" font-weight="800" fill="#c00000" opacity="0.13" text-anchor="middle" transform="rotate(-35 ${W / 2} ${H / 2})">PRACTICE · SIMULATED GPS</text>`;
 }
 
+// Where the plot is: the centre of its area, or its first corner when that centre falls outside (an L-shaped plot).
+export function plotLocation(stations) {
+  const o = stations[0], q = stations.map(p => [p.lon - o.lon, p.lat - o.lat]); let a = 0, x = 0, y = 0;
+  q.forEach(([x1, y1], i) => { const [x2, y2] = q[(i + 1) % q.length], c = x1 * y2 - x2 * y1; a += c; x += (x1 + x2) * c; y += (y1 + y2) * c; });
+  const c = { lat: o.lat + y / (3 * a), lon: o.lon + x / (3 * a) }, mid = isInside(c, stations), p = mid ? c : o, text = `${p.lat.toFixed(6)}, ${p.lon.toFixed(6)}`;
+  return { lat: p.lat, lon: p.lon, at: mid ? 'centre of plot' : `corner ${o.id}`, text, dms: `${fmtLatLonDMS(p.lat, true)}, ${fmtLatLonDMS(p.lon, false)}`,
+    url: `https://www.google.com/maps/search/?api=1&query=${p.lat.toFixed(6)},${p.lon.toFixed(6)}` };
+}
+
 // ---------- Schedules ----------
 const medianAcc = st => { const a = st.map(x => x.acc).sort((p, q) => p - q); return a.length ? a[Math.floor(a.length / 2)] : 0; };
 
 export function buildReport(survey, P, terrain, cfg, Ad) {
-  const work = cfg.copy === 'working', taped = sidesTaped(survey);
+  const work = cfg.copy === 'working', taped = sidesTaped(survey), loc = plotLocation(survey.stations);
   const { svg, denom } = planSVG(survey, P, terrain, cfg, Ad);
   const objs = describe(survey), U = p => toUTM(p.lat, p.lon, P.zone);
   let sheet2 = null;
@@ -385,6 +397,7 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
     <tr><td>Boundary figure</td><td>${P.selfIntersecting ? '⚠ boundary lines cross' : 'Closed, no crossing lines'}</td></tr>
     <tr><td>Datum and projection</td><td>WGS 84, UTM Zone ${P.zone}${P.hemi}</td></tr>
     ${survey.ground === 'grass' ? '<tr><td>Ground cover</td><td>Grass</td></tr>' : ''}
+    <tr><td>Location (${loc.at})</td><td data-link="${esc(loc.url)}">${loc.dms}<br>${loc.text}</td></tr>
     <tr><td>Date and time of survey</td><td>${fmtDate(surveySpan(survey).start)}, ${fmtSpanIST(survey)}</td></tr>
   </tbody></table></div></div>`;
   else h += `<div><h3>4. Survey quality</h3><table class="tbl kv"><tbody>
@@ -396,6 +409,7 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
     <tr><td>Closure check</td><td>${closure ? `${fmtNum(closure.dist, 2)} m at ${esc(st[0].id)} · 1 : ${Math.round(P.perimeter / Math.max(closure.dist, 0.01)).toLocaleString()}` : survey.method === 'walk' && survey.walkGap != null ? `start–end gap ${fmtNum(survey.walkGap, 2)} m` : 'not observed'}</td></tr>
     <tr><td>Geometry check</td><td>${P.selfIntersecting ? '⚠ boundary lines cross' : 'Simple polygon (no crossing lines)'}</td></tr>
     ${weak.length ? `<tr><td>Weak stations</td><td>⚠ ${weak.join(', ')} (fewer readings than planned)</td></tr>` : ''}
+    <tr><td>Location (${loc.at})</td><td data-link="${esc(loc.url)}">${loc.dms}<br>${loc.text}</td></tr>
     <tr><td>Date and time of survey</td><td>${fmtDate(surveySpan(survey).start)}, ${fmtSpanIST(survey)}</td></tr>
   </tbody></table></div></div>`;
 

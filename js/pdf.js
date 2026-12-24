@@ -58,7 +58,7 @@ const loadSVG = (svg, w, h) => new Promise((ok, no) => {
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(c));
 });
 
-async function paint(page, ctx, k, words) {
+async function paint(page, ctx, k, words, links) {
   const o = page.getBoundingClientRect(), jobs = [];
   const text = (node, cs) => {
     const s = node.nodeValue; if (!s.trim()) return;
@@ -82,10 +82,13 @@ async function paint(page, ctx, k, words) {
     if (e.nodeType !== 1) return;
     const cs = getComputedStyle(e), b = e.getBoundingClientRect(), x = b.left - o.left, y = b.top - o.top;
     if (cs.display === 'none') return;
+    const link = n => { const r = n.getBoundingClientRect(); links.push([n.dataset.link, r.left - o.left, r.top - o.top, r.right - o.left, r.bottom - o.top]); return r; };
+    if (e.dataset.link) link(e);
     if (e.classList.contains('wm')) {
       ctx.save(); ctx.translate(W / 2, H / 2); ctx.rotate(-35 * Math.PI / 180); ctx.font = `800 ${cs.fontSize} ${cs.fontFamily}`; ctx.fillStyle = cs.color; ctx.textAlign = 'center'; ctx.fillText(e.textContent, 0, 0); ctx.restore(); return;
     }
     if (e.tagName.toLowerCase() === 'svg') {
+      e.querySelectorAll('[data-link]').forEach(n => { const r = link(n); words.push([n.dataset.text, r.left - o.left + 20, r.bottom - o.top - 10, 10]); });   // tap to open, copy as text
       const img = await loadSVG(e, Math.round(b.width * k), Math.round(b.height * k)); ctx.drawImage(img, x, y, b.width, b.height); return;
     }
     if (e !== page && !clear(cs.backgroundColor)) { ctx.fillStyle = cs.backgroundColor; ctx.fillRect(x, y, b.width, b.height); }
@@ -124,13 +127,13 @@ export async function pagesToPDF(pages, title, progress = () => {}) {
     obj(4, `<</Title ${hex(title)}/Creator(Land Survey)/CreationDate(D:${d.getUTCFullYear()}${z(d.getUTCMonth() + 1)}${z(d.getUTCDate())}${z(d.getUTCHours())}${z(d.getUTCMinutes())}${z(d.getUTCSeconds())}Z)>>`);
     for (let i = 0; i < pages.length; i++) {
       progress(i + 1, pages.length); await new Promise(r => setTimeout(r, 20));
-      const p = pages[i].cloneNode(true), words = []; host.replaceChildren(p);
+      const p = pages[i].cloneNode(true), words = [], links = []; host.replaceChildren(p);
       ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, cv.width, cv.height); ctx.setTransform(k, 0, 0, k, 0, 0); ctx.textAlign = 'left'; ctx.textBaseline = 'alphabetic';
-      await paint(p, ctx, k, words);
+      await paint(p, ctx, k, words, links);
       const blob = await new Promise(r => cv.toBlob(r, 'image/jpeg', .94)); if (!blob) throw new Error('The phone ran out of memory while making the PDF.');
       const jpg = new Uint8Array(await blob.arrayBuffer()), n = first + i * 3, f = v => v.toFixed(2);
       const body = `q 595.28 0 0 841.89 0 0 cm /I Do Q\nBT 3 Tr\n${words.map(([t, x, y, s]) => `/F ${f(s * pt)} Tf 1 0 0 1 ${f(x * pt)} ${f(841.89 - y * pt)} Tm (${pdfText(t)}) Tj`).join('\n')}\nET`;
-      obj(n, `<</Type/Page/Parent 2 0 R/MediaBox[0 0 595.28 841.89]/Resources<</XObject<</I ${n + 1} 0 R>>/Font<</F 3 0 R>>>>/Contents ${n + 2} 0 R>>`);
+      obj(n, `<</Type/Page/Parent 2 0 R/MediaBox[0 0 595.28 841.89]/Resources<</XObject<</I ${n + 1} 0 R>>/Font<</F 3 0 R>>>>/Contents ${n + 2} 0 R${links.length ? `/Annots[${links.map(([u, a, b, c, d]) => `<</Type/Annot/Subtype/Link/Border[0 0 0]/Rect[${f(a * pt)} ${f(841.89 - d * pt)} ${f(c * pt)} ${f(841.89 - b * pt)}]/A<</S/URI/URI(${pdfText(u)})>>>>`).join('')}]` : ''}>>`);
       obj(n + 1, `<</Type/XObject/Subtype/Image/Width ${cv.width}/Height ${cv.height}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${jpg.length}>>\nstream\n`, jpg, '\nendstream');
       obj(n + 2, `<</Length ${body.length}>>\nstream\n${body}\nendstream`);
     }
