@@ -1,4 +1,5 @@
 // Local persistence: surveys, settings, offline area index (all on the phone).
+import { NEXT_TO } from './beside.js';
 import { FENCE_DEFAULTS, KINDS, POSTS, MESHES, SOLD_BY, PRICE_BY, BLOCKS } from './fence.js';
 const KEY_SURVEYS = 'ls.surveys.v1', KEY_SETTINGS = 'ls.settings.v1', KEY_AREAS = 'ls.areas.v1';
 
@@ -58,6 +59,18 @@ function cleanFence(f, n, inner = false) {
   if (!inner) o.more = Array.isArray(f.more) ? f.more.slice(0, 5).map(x => cleanFence(x, n, true)).filter(Boolean) : [];
   return o;
 }
+// Joins of a line to the boundary, to another line, and its parts beyond the boundary
+function cleanLine(f, pt) {
+  const id = v => typeof v === 'string' && v.length < 41, d = v => num(v) && v >= 0;
+  for (const k of ['n', 'rise', 'deep']) if (k in f && !(num(f[k]) && f[k] >= 0 && f[k] < 1e5)) delete f[k];
+  if (f.smooth !== true) delete f.smooth;
+  if (![1, 0, -1].includes(f.flow)) delete f.flow;
+  if (f.along && !(id(f.along.a) && id(f.along.b) && ['out', 'in', 'on'].includes(f.along.where))) delete f.along;
+  if (f.meet && !(id(f.meet.a) && d(f.meet.at))) delete f.meet;
+  if (f.of && !(/^\w{1,40}$/.test(f.of.id) && d(f.of.at) && num(f.of.len) && f.of.len > 0)) delete f.of;
+  for (const k of ['pre', 'post']) if (k in f && !(Array.isArray(f[k]) && f[k].every(pt))) delete f[k];
+  return true;
+}
 function cleanSurvey(s) {
   if (!s || typeof s !== 'object' || !/^[\w-]{1,60}$/.test(s.id) || !Array.isArray(s.stations) || !s.stations.every(p => p && num(p.lat) && num(p.lon))) return null;
   s.project = s.project && typeof s.project === 'object' ? s.project : {};
@@ -68,9 +81,10 @@ function cleanSurvey(s) {
   if (s.noTape && !(Array.isArray(s.noTape) && s.noTape.every(k => /^(\d+|d\d+-\d+)$/.test(k)))) delete s.noTape;
   const pt = p => p && num(p.lat) && num(p.lon);
   if (s.ground !== 'grass') delete s.ground;
+  if (s.beside) { const q = s.beside; s.beside = {}; if (typeof q === 'object') for (const [k, v] of Object.entries(q)) if (v && Object.hasOwn(NEXT_TO, v.kind) && k.length < 41) s.beside[k] = { kind: v.kind, name: String(v.name ?? '').slice(0, 80), no: String(v.no ?? '').slice(0, 40) }; }
   s.fence = cleanFence(s.fence, s.stations.length); if (!s.fence) delete s.fence;
   s.features = (Array.isArray(s.features) ? s.features : []).filter(f => f && /^\w{1,40}$/.test(f.id) && (Array.isArray(f.pts) ? f.pts.length > 1 && f.pts.every(pt) : pt(f)))
-    .map(f => { for (const k of ['w', 'l', 'd', 'rot', 'acc', 'fall']) if (k in f && !num(f[k])) delete f[k]; if (f.shape && !(Array.isArray(f.shape) && f.shape.length > 2 && f.shape.every(p => Array.isArray(p) && num(p[0]) && num(p[1])))) delete f.shape; if (f.closed !== true) delete f.closed; if (f.gaps && !(Array.isArray(f.gaps) && f.gaps.length && f.gaps.length < 3 && f.gaps.every(g => g && typeof g.a === 'string' && num(g.d) && g.d >= 0))) delete f.gaps; if (f.on && !(typeof f.on === 'object' && typeof f.on.a === 'string' && num(f.on.at) && f.on.at >= 0 && num(f.on.w) && f.on.w > 0)) delete f.on; if ('from' in f && !/^\w{1,40}$/.test(f.from)) delete f.from; return f; });
+    .map(f => { for (const k of ['w', 'l', 'd', 'rot', 'acc', 'fall']) if (k in f && !num(f[k])) delete f[k]; if (f.shape && !(Array.isArray(f.shape) && f.shape.length > 2 && f.shape.every(p => Array.isArray(p) && num(p[0]) && num(p[1])))) delete f.shape; if (f.closed !== true) delete f.closed; if (f.gaps && !(Array.isArray(f.gaps) && f.gaps.length && f.gaps.length < 3 && f.gaps.every(g => g && typeof g.a === 'string' && num(g.d) && g.d >= 0))) delete f.gaps; if (f.on && !(typeof f.on === 'object' && typeof f.on.a === 'string' && num(f.on.at) && f.on.at >= 0 && num(f.on.w) && f.on.w > 0)) delete f.on; cleanLine(f, pt); if ('from' in f && !/^\w{1,40}$/.test(f.from)) delete f.from; return f; });
   return s;
 }
 // Reads a file and sorts its surveys into new ones, newer versions of ones already here, and ones to leave alone.

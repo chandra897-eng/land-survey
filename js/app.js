@@ -1,5 +1,6 @@
 // Land Survey — app controller: navigation, guided survey flow, results, offline maps, settings.
 import * as PDF from './pdf.js';
+import { nextTo, nextName, nextNo, askNeighbours } from './beside.js';
 import { settle } from './features.js';
 import { createFenceUI } from './fence-ui.js';
 import * as G from './geo.js';
@@ -13,7 +14,7 @@ import * as A from './adjust.js';
 import { createObjectsUI, drawFeatures } from './objects-ui.js';
 import { iconSVG, typeOf } from './symbols.js';
 
-const APP_VERSION = '1.7.0';
+const APP_VERSION = '1.8.0';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let cfg = S.settings();
@@ -166,11 +167,12 @@ const lenInputs = (key, m, u = cfg.tapeUnit) => {
   return `<span class="len-in">${u === 'ft' ? f('a', v ? v.ft : '', 'ft') + f('b', v ? v.inch : '', 'in') : f('a', m > 0 ? +m.toFixed(3) : '', 'm')}</span>`;
 };
 const readLen = (key, u = cfg.tapeUnit) => readTape(document.querySelector(`[data-len="${key}"][data-p="a"]`), document.querySelector(`[data-len="${key}"][data-p="b"]`), u);
+let objTodo = null;
 function renderObjects(id) {
   const s = S.getSurvey(id); if (!s) return back();
   objectsUI = objectsUI || createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save: S.saveSurvey, stationsOf: x => correctedView(x).sc.stations,
     fmtLen: m => R.fmtTape(m, cfg.tapeUnit), readTape: readLen, lenInputs });
-  objectsUI.open(s, back);
+  const todo = objTodo; objTodo = null; objectsUI.open(s, back, todo);
 }
 
 // ---------------- FENCE AND WALL ----------------
@@ -964,7 +966,10 @@ async function finishSurvey() {
   S.saveSurvey(s);
   endRun();
   show('result', { replace: true, data: s.id });
+  if (await modal('<h3>The boundary is finished</h3><p>Next, whose land is beside yours? The app goes round the plot side by side, shows which side it means, and asks for the owner and the plot number. They are written on the plan.</p>', [{ label: 'Later', value: false }, { label: 'Start', value: true, cls: 'primary' }])) askNext(S.getSurvey(s.id));
 }
+// Asks who is next to each side; with a corner given, only for the side that starts there.
+async function askNext(s, from) { if (!s) return; await askNeighbours(s, correctedView(s).sc.stations, { modal, save: S.saveSurvey, fmtLen: m => R.fmtTape(m, cfg.tapeUnit), from }); renderResult(s.id, true); }
 
 // ---------------- RESULT ----------------
 let mapResult, dragMode = false, guideOpen = false;
@@ -1102,6 +1107,11 @@ function renderResult(id, keepView = false) {
     ${notes}
     <div class="btn-grid mt"><button class="btn primary big span" id="rReport">View survey report (PDF)</button></div>
 
+    <h2 class="sec">Around the land</h2>
+    <div class="card flat around">${nextTo(sc, true).map(g => `<button data-next="${esc(g.a)}"><b>${esc(g.name)}</b><span>${g.e ? `${esc(nextName(g.e))}${g.e.no ? `<small>${esc(nextNo(g.e))}</small>` : ''}` : '<em>Who is next to it?</em>'}</span><small>${esc(g.dir)}</small></button>`).join('')}
+      <button class="btn ${s.beside && Object.keys(s.beside).length ? '' : 'primary'} wide" id="rNext">${s.beside && Object.keys(s.beside).length ? 'Go round all sides again' : 'Enter the neighbours'}</button>
+      <div class="btn-grid"><button class="btn" id="rWay">${iconSVG('path', 28)} Add pathway</button><button class="btn" id="rTrench">${iconSVG('trench', 28)} Add water trench</button></div></div>
+
     <h2 class="sec">Rooms, trees and slopes</h2>
     <div class="card flat add-card">
       ${s.features?.length ? `<div class="obj-list">${Object.entries(s.features.reduce((a, f) => (a[f.type] = (a[f.type] || 0) + 1, a), {})).map(([k, n]) => `<span>${iconSVG(k, 30)}${esc(typeOf({ type: k }).name)}${n > 1 ? ` × ${n}` : ''}</span>`).join('')}</div>`
@@ -1177,6 +1187,9 @@ function renderResult(id, keepView = false) {
     <h2 class="sec">Manage</h2>
     <div class="btn-grid"><button class="btn span" id="rSend">Send to computer or phone</button><button class="btn" id="rEdit">Edit details</button><button class="btn danger" id="rDel">Delete survey</button></div>`;
   $('rReport').onclick = () => { if (!readForm()) return; S.saveSurvey(s); show('report', { data: s.id }); };
+  const goObj = t => { if (!readForm()) return; S.saveSurvey(s); dragMode = false; objTodo = t; show('objects', { data: s.id }); };
+  $('rWay').onclick = () => goObj('way'); $('rTrench').onclick = () => goObj('trench'); $('rNext').onclick = () => { if (readForm()) askNext(s); };
+  $('resultBody').querySelectorAll('[data-next]').forEach(b => b.onclick = () => { if (readForm()) askNext(s, b.dataset.next); });
   $('rFence').onclick = () => { if (!readForm()) return; S.saveSurvey(s); show('fence', { data: s.id }); };
   $('rGrass').onchange = e => { if (!readForm()) return; if (e.target.checked) s.ground = 'grass'; else delete s.ground; S.saveSurvey(s); renderResult(id, true); };
   $('rEdit').onclick = () => editDetails(s);
@@ -1311,7 +1324,7 @@ async function editDetails(s) {
   const f = (id, label, v) => `<label>${label}<input id="${id}" value="${esc(v)}"></label>`;
   const ok = await modal(`<h3>Survey details</h3>${f('eName', 'Project / parcel name', p.name)}${f('eClient', 'Owner / client', p.client)}
     ${f('eNo', 'Survey / plot no.', p.surveyNo)}${f('eLoc', 'Village or place', p.location)}<div class="grid2"><label>Khata / patta no.<input id="exKhata" value="${esc(p.khata)}"></label><label>Taluk<input id="exTaluk" value="${esc(p.taluk)}"></label></div><label>District and state<input id="exDist" value="${esc(p.district)}"></label>
-        <p class="hint">What lies on each side of the land: a road, or the neighbour’s name or survey number.</p>
+        <p class="hint">Leave these four empty to use the neighbours you entered side by side.</p>
         <div class="grid2"><label>North<input id="exN" value="${esc(p.north)}"></label><label>South<input id="exS" value="${esc(p.south)}"></label><label>East<input id="exE" value="${esc(p.east)}"></label><label>West<input id="exW" value="${esc(p.west)}"></label></div>${f('eBy', 'Surveyed by', p.surveyor)}
     <label>Notes<textarea id="eNotes" rows="2">${esc(p.notes)}</textarea></label>`, [{ label: 'Cancel', value: false }, { label: 'Save', value: true, cls: 'primary' }]);
   if (!ok) return;

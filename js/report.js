@@ -1,7 +1,8 @@
 // Survey report: A4 boundary plan (SVG, drawn to scale on the UTM grid) + coordinate & line schedules.
 import { AREA_UNITS, FT, fmtBearing, fmtAngle, fmtLatLonDMS, fmtNum, toUTM, quickDist, ACC_TO_SIGMA, SIGMA_TO_R95, dms, outline } from './geo.js';
 import { describe, isInside } from './features.js';
-import { drawSymbol, iconSVG, lineSVG, areaSVG, groundSVG, lettering } from './symbols.js';
+import { LINE_W, drawSymbol, iconSVG, lineSVG, areaSVG, groundSVG, lettering } from './symbols.js';
+import { nextTo, nextName, nextNo, sideLine, fourSides } from './beside.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const SCALES = [100, 200, 250, 500, 1000, 1250, 1500, 2000, 2500, 5000, 10000, 20000, 25000, 50000, 100000];
@@ -65,7 +66,7 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
   const strip = { y: 168, h: 15 };
   const tb = { y: 183, h: H - 183.5 };
 
-  const ext0 = detail || P.ringUtm, E = ext0.map(u => u.E), N = ext0.map(u => u.N), id = detail ? 'D' : '';
+  const ext0 = detail || P.ringUtm, E = ext0.map(u => u.E), N = ext0.map(u => u.N), way = detail?.way, id = way ? 'W' : detail ? 'D' : '';
   const minE = Math.min(...E), maxE = Math.max(...E), minN = Math.min(...N), maxN = Math.max(...N);
   const cE = (minE + maxE) / 2, cN = (minN + maxN) / 2;
   const ext = Math.max(maxE - minE, (maxN - minN) * draw.w / draw.h, 1);
@@ -84,9 +85,9 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
   s += `<rect x="${frame.x}" y="${frame.y}" width="${frame.w}" height="${frame.h}" fill="none" stroke="#000" stroke-width="0.7"/>`;
   // Header
   s += `<line x1="0.5" y1="${header.h}" x2="${W - 0.5}" y2="${header.h}" stroke="#000" stroke-width="0.35"/>`;
-  s += `<text x="4" y="6.2" font-size="4.6" font-weight="700" letter-spacing="0.3">${detail ? 'SITE DETAIL PLAN' : 'BOUNDARY SURVEY PLAN'}</text>`;
-  s += `<text x="4" y="10.6" font-size="2.5" fill="#333">${detail ? 'Enlarged view of the objects on the plot' : `Prepared from ${methodText(survey)}`} · ${esc(survey.project.name || 'Untitled parcel')}</text>`;
-  s += `<text x="${W - 4}" y="6.2" font-size="3" text-anchor="end" font-weight="700">${drawingNo(survey)}${detail ? ' / 2' : ''}</text>`;
+  s += `<text x="4" y="6.2" font-size="4.6" font-weight="700" letter-spacing="0.3">${way ? 'LAND AND ACCESS PLAN' : detail ? 'SITE DETAIL PLAN' : 'BOUNDARY SURVEY PLAN'}</text>`;
+  s += `<text x="4" y="10.6" font-size="2.5" fill="#333">${way ? 'The way to the land, and the water beside it' : detail ? 'Enlarged view of the objects on the plot' : `Prepared from ${methodText(survey)}`} · ${esc(survey.project.name || 'Untitled parcel')}</text>`;
+  s += `<text x="${W - 4}" y="6.2" font-size="3" text-anchor="end" font-weight="700">${drawingNo(survey)}${detail ? ` / ${detail.no || 2}` : ''}</text>`;
   s += `<text x="${W - 4}" y="10.6" font-size="2.3" text-anchor="end" fill="#333">Scale 1:${denom.toLocaleString()} on A4${detail ? ` · object ${detail.nos.length > 1 ? 'numbers as in the' : 'number as in the'} schedule` : ''}</text>`;
 
   // Grid
@@ -128,11 +129,11 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
   // Objects inside the parcel: areas, lines, buildings, trees, then their names
   const objs = describe(survey), xy = p => { const u = toUTM(p.lat, p.lon, P.zone); return [X(u.E), Y(u.N)]; };
   const boxes = [], names = [], order = { poly: 0, line: 1, rect: 2, round: 3 };
-  [...objs].sort((a, b) => order[a.t.geom] - order[b.t.geom] || (a.f.type === 'gate') - (b.f.type === 'gate')).forEach(o => {
+  [...objs].sort((a, b) => order[a.t.geom] - order[b.t.geom] || (TOP[a.f.type] || 0) - (TOP[b.f.type] || 0)).forEach(o => {
     const no = objs.indexOf(o) + 1, f = o.f;
     if (o.pts) {
       const q = o.pts.map(xy), xs = q.map(p => p[0]), ys = q.map(p => p[1]);
-      if (o.t.geom === 'poly') s += areaSVG(f.type, q); else s += o.wide ? lineSVG(f.type, q, Math.max(.45, o.wide * k / (f.type === 'road' ? 2.8 : 1.9))) : lineSVG(f.type, q);
+      if (o.t.geom === 'poly') s += areaSVG(f.type, q); else s += o.wide ? lineSVG(f.type, q, Math.max(.45, o.wide * k / LINE_W[f.type]), f.flow ?? 1) : lineSVG(f.type, q);
       const mid = o.t.geom === 'poly' ? [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2] : (() => { const i = Math.floor((q.length - 1) / 2); return [(q[i][0] + q[i + 1][0]) / 2, (q[i][1] + q[i + 1][1]) / 2]; })();
       const own = o.t.geom === 'poly' ? [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)] : null;
       if (o.t.geom === 'line') {                              // a road may run off the sheet: name it on the part that is drawn
@@ -140,7 +141,8 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
         for (let i = 0; i + 1 < q.length; i++) for (let j = 0; j <= 20; j++) see.push([q[i][0] + (q[i + 1][0] - q[i][0]) * j / 20, q[i][1] + (q[i + 1][1] - q[i][1]) * j / 20]);
         const ok = see.filter(inBox); if (!inBox(mid) && ok.length) [mid[0], mid[1]] = ok[ok.length >> 1];
       }
-      names.push({ no, o, x: mid[0], y: mid[1], hw: 1.6, hh: 1.6, own });
+      const r0 = o.wide ? Math.max(1.6, Math.max(.45, o.wide * k / LINE_W[f.type]) * LINE_W[f.type] / 2 + .8) : 1.6, some = own ? null : (() => { const run = [0]; q.forEach((p, i) => { if (i) run.push(run[i - 1] + Math.hypot(p[0] - q[i - 1][0], p[1] - q[i - 1][1])); }); const L = run.at(-1); return [.5, .35, .65, .2, .8, .1, .9].map(t => { const i = Math.max(1, run.findIndex(v => v >= t * L)), u = (t * L - run[i - 1]) / ((run[i] - run[i - 1]) || 1); return [q[i - 1][0] + (q[i][0] - q[i - 1][0]) * u, q[i - 1][1] + (q[i][1] - q[i - 1][1]) * u]; }); })();
+      names.push({ no, o, x: mid[0], y: mid[1], hw: r0, hh: r0, own, some });
       if (own) boxes.push(own);
       else for (let i = 0; i + 1 < q.length; i++) { const L = Math.max(1, Math.ceil(Math.hypot(q[i + 1][0] - q[i][0], q[i + 1][1] - q[i][1]) / 2)); for (let j = 0; j <= L; j++) { const x = q[i][0] + (q[i + 1][0] - q[i][0]) * j / L, y = q[i][1] + (q[i + 1][1] - q[i][1]) * j / L; boxes.push([x - .8, y - .8, x + .8, y + .8]); } }
       return;
@@ -157,6 +159,19 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
   });
   // The length of a side slides along it, or goes inside, when a gate or road is in its way.
   const inWay = objs.filter(o => o.t.geom === 'line').flatMap(o => { const q = o.pts.map(xy), r = o.wide ? o.wide * k / 2 + .4 : o.side ? Math.max(1.2, o.length * k * .45) : 1.2, out = []; q.slice(1).forEach((b, i) => { const a = q[i], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / .8)); for (let j = 0; j <= n; j++) out.push([a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n, r]); }); return out; });
+  // Legend and scale bar stand in their usual corners, and move along the frame when the land, a path or a trench runs there.
+  const legH = 19 + (both ? 6 : 0) + (survey.ground === 'grass' ? 6 : 0), barM = niceStep(wE * 0.3, 1.5), barW = barM * k + 14, northBox = [draw.x + draw.w - 21, draw.y, draw.x + draw.w, draw.y + 31];
+  const busy = [...inWay.map(p => [...p, 1]), ...pp.flatMap((b, i) => { const a = pp.at(i - 1), n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]))); return Array.from({ length: n }, (_, j) => [a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n, 3, 2]); })];
+  const freeSpot = (w, h, x0, y0, shut) => {
+    const L = draw.x + 2, R = draw.x + draw.w - w - 2, T = draw.y + 2, B = draw.y + draw.h - h - 2, at = [[x0, y0]];
+    for (let t = 0; t <= 1.001; t += .05) at.push([L + (R - L) * t, B], [L + (R - L) * t, T], [L, T + (B - T) * t], [R, T + (B - T) * t]);
+    let best = null;
+    at.forEach(([x, y]) => { const q = [x, y, x + w, y + h], cut = z => z[0] < q[2] && z[2] > q[0] && z[1] < q[3] && z[3] > q[1]; if (shut.some(cut)) return;
+      const n = busy.reduce((t, [a, b, r, c]) => t + (a + r > q[0] && a - r < q[2] && b + r > q[1] && b - r < q[3] ? c : 0), 0) + boxes.filter(cut).length * 20, cost = n * 1000 + Math.hypot(x - x0, y - y0); if (!best || cost < best.cost) best = { x, y, cost }; });
+    return best || { x: x0, y: y0 };
+  };
+  const legAt = freeSpot(44, legH, draw.x + draw.w - 46, draw.y + draw.h - 2 - legH, [northBox]), legBox = [legAt.x - 1, legAt.y - 1, legAt.x + 45, legAt.y + legH + 1];
+  const barAt = freeSpot(barW, 12, draw.x + 3, draw.y + draw.h - 14, [northBox, legBox]), barBox = [barAt.x, barAt.y, barAt.x + barW, barAt.y + 12];
   const spot = (a, b, L, nx, ny) => {
     const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L, half = L < 14 ? 3.6 : 6, best = { n: Infinity };
     for (const [side, e] of [[1, 0], [-1, 0], [-1, 2.5], [-1, 4.5]]) for (const t of [.5, .4, .6, .3, .7, .2, .8]) {
@@ -176,19 +191,46 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
     const out = (p[0] + q[0]) / 2 - uy - cx, oy = (p[1] + q[1]) / 2 + ux - cy, sg = out ** 2 + oy ** 2 < ((p[0] + q[0]) / 2 - cx) ** 2 + ((p[1] + q[1]) / 2 - cy) ** 2 ? -1 : 1;
     if (L >= 7) for (let d = -Math.min(8, L / 2); d <= Math.min(8, L / 2); d += 1.2) for (const o of L < 14 ? [1.6] : [1.6, 4.3]) { const m = spot(p, q, L, -uy * sg, ux * sg); pad(m.x + ux * d - uy * sg * m.side * o, m.y + uy * d + ux * sg * m.side * o, 1); }
   });
-  const hits = (b, own) => b[0] < draw.x + 1 || b[2] > draw.x + draw.w - 1 || boxes.concat(fixed).some(q => q !== own && b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]);
+  const curveAt = c => {
+    const q = P.ringUtm.filter(u => c.sides.includes(u.side)).map(u => [X(u.E), Y(u.N)]); if (c.arc * k < 7) return null;
+    // where the bend has most room, away from the letters
+    let best = null; q.forEach((p, i) => { if (i < 2 || i > q.length - 3) return; const gap = Math.min(...ps.map(s => Math.hypot(s[0] - p[0], s[1] - p[1]))) - Math.abs(i / q.length - .5) * 3; if (!best || gap > best.gap) best = { gap, i }; });
+    if (!best) return null; const p = q[best.i], u = q[best.i - 1], v = q[best.i + 1]; let ang = Math.atan2(v[1] - u[1], v[0] - u[0]) * 180 / Math.PI, l = Math.hypot(v[0] - u[0], v[1] - u[1]) || 1, nx = -(v[1] - u[1]) / l, ny = (v[0] - u[0]) / l;
+    if ((p[0] + nx - cx) ** 2 + (p[1] + ny - cy) ** 2 < (p[0] - cx) ** 2 + (p[1] - cy) ** 2) { nx = -nx; ny = -ny; }
+    if (ang > 90) ang -= 180; if (ang < -90) ang += 180;
+    return { x: p[0] + nx * 6.2, y: p[1] + ny * 6.2, ang, txt: `Curve ${c.name}: ${fmtDist(c.arc, cfg.distUnit)}` };
+  };
+  P.curves.map(curveAt).filter(Boolean).forEach(({ x, y, ang, txt }) => { const h = txt.length * .53, c = Math.cos(ang / 57.2958), n = Math.sin(ang / 57.2958); for (let d = -h; d <= h; d += 1.2) pad(x + c * d, y + n * d, 1); });
+  // Neighbours: written outside the side they belong to
+  const over = (b, q) => b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1], furn = [northBox, legBox, barBox];
+  let nextTxt = '';
+  nextTo(survey).forEach(g => {
+    const q = sideLine(g.sides, survey.stations).map(xy), seen = q.some(p => p[0] > draw.x && p[0] < draw.x + draw.w && p[1] > draw.y && p[1] < draw.y + draw.h); if (detail && !way && !seen) return;
+    const words = nextName(g.e).split(' '), rows = ['']; words.forEach(w => { if (rows.at(-1) && (rows.at(-1) + ' ' + w).length > 24) rows.push(w); else rows[rows.length - 1] = (rows.at(-1) + ' ' + w).trim(); }); if (g.e.no) rows.push(nextNo(g.e));
+    const fs = 2.3, w = Math.max(...rows.map(r => r.length)) * fs * .57 + .6, h = rows.length * fs * 1.2 + .4, run = [0]; q.forEach((p, i) => { if (i) run.push(run[i - 1] + Math.hypot(p[0] - q[i - 1][0], p[1] - q[i - 1][1])); });
+    const L = run.at(-1); let best = null;
+    for (const d of [2.2, 5, 7.5, 10, 13, 17, 22]) for (const t of [.5, .4, .6, .3, .7, .2, .8, .1, .9]) {
+      const i = Math.max(1, run.findIndex(v => v >= t * L)), a = q[i - 1], b = q[i], l = run[i] - run[i - 1] || 1, u = (t * L - run[i - 1]) / l, s1 = cA > 0 ? 1 : -1, nx = (b[1] - a[1]) / l * s1, ny = -(b[0] - a[0]) / l * s1, o = d + Math.abs(nx) * w / 2 + Math.abs(ny) * h / 2;
+      const x0 = a[0] + (b[0] - a[0]) * u + nx * o, y0 = a[1] + (b[1] - a[1]) * u + ny * o, x = Math.max(draw.x + w / 2 + 1, Math.min(draw.x + draw.w - w / 2 - 1, x0)), y = Math.max(draw.y + h / 2 + 1, Math.min(draw.y + draw.h - h / 2 - 1, y0)), box = [x - w / 2, y - h / 2, x + w / 2, y + h / 2];
+      const bad = boxes.concat(fixed, furn, inWay.map(p => [p[0] - p[2], p[1] - p[2], p[0] + p[2], p[1] + p[2]])).filter(z => over(box, z)).length * 10 + d + Math.abs(t - .5) * 6 + Math.hypot(x - x0, y - y0) * 3;
+      if (!best || bad < best.bad) best = { bad, x, y, box };
+    }
+    boxes.push(best.box); nextTxt += rows.map((r, i) => `<text x="${best.x.toFixed(2)}" y="${(best.y - h / 2 + fs * (.75 + i * 1.2)).toFixed(2)}" font-size="${i === rows.length - 1 && g.e.no ? 2 : fs}">${esc(r)}</text>`).join('');
+  });
+  if (nextTxt) s += `<g fill="#0b5c3b" font-weight="700" text-anchor="middle" dominant-baseline="central" stroke="#fff" stroke-width="0.6" stroke-linejoin="round" paint-order="stroke">${nextTxt}</g>`;
+  const hits = (b, own) => b[0] < draw.x + 1 || b[2] > draw.x + draw.w - 1 || b[1] < draw.y + 1 || b[3] > draw.y + draw.h - 1 || furn.some(q => over(b, q)) || boxes.concat(fixed).some(q => q !== own && b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]);
   let lettered = '';
   names.forEach(n => {
     const put = (txt, fs) => {
       const w = txt.length * fs * .56 + .4, h = fs * 1.05;
-      for (const [x, y] of [...(n.own && w < (n.own[2] - n.own[0]) * .7 ? [[n.x, n.y]] : []), [n.x, n.y + n.hh + h * .62], [n.x, n.y - n.hh - h * .62], [n.x + n.hw + w / 2 + .5, n.y], [n.x - n.hw - w / 2 - .5, n.y]]) {
+      for (const [x, y] of [...(n.own && w < (n.own[2] - n.own[0]) * .7 ? [[n.x, n.y]] : []), ...(n.some ? [0, 2, 4] : [0]).flatMap(g => [[n.x, n.y], ...(n.some || [])].flatMap(([a, c]) => [[a, c + n.hh + h * .62 + g], [a, c - n.hh - h * .62 - g], [a + n.hw + w / 2 + .5 + g, c], [a - n.hw - w / 2 - .5 - g, c]]))]) {
         const b = [x - w / 2, y - h / 2, x + w / 2, y + h / 2];
         if (hits(b, x === n.x && y === n.y ? n.own : null)) continue;
         boxes.push(b); lettered += `<text x="${x.toFixed(2)}" y="${y.toFixed(2)}" font-size="${fs}" font-weight="600">${esc(txt)}</text>`; return true;
       }
       return false;
     };
-    if (!put(`${n.no} ${truncate(lettering(n.o.f), 26)}${n.o.side ? ` ${fmtTape(n.o.length)}` : n.o.wide && n.o.f.w ? ` ${fmtTape(n.o.f.w)} wide` : ''}${n.o.grade ? ` 1 in ${fmtNum(100 / n.o.grade, n.o.grade > 10 ? 1 : 0)}` : ''}`, 1.8) && !put(String(n.no), 1.8))
+    if (!put(`${n.no} ${truncate(lettering(n.o.f), 26)}${n.o.side ? ` ${fmtTape(n.o.length)}` : n.o.f.type === 'steps' ? (n.o.f.n ? `, ${n.o.f.n}` : '') : n.o.wide && n.o.f.w ? ` ${fmtTape(n.o.f.w)} wide` : ''}${n.o.grade ? ` 1 in ${fmtNum(100 / n.o.grade, n.o.grade > 10 ? 1 : 0)}` : ''}`, 1.8) && !put(String(n.no), 1.8))
       lettered += `<text x="${n.x.toFixed(2)}" y="${n.y.toFixed(2)}" font-size="1.8" font-weight="700">${n.no}</text>`;
   });
   if (lettered) s += `<g fill="#111" text-anchor="middle" dominant-baseline="central" stroke="#fff" stroke-width="0.55" stroke-linejoin="round" paint-order="stroke">${lettered}</g>`;
@@ -212,15 +254,8 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
     s += `<text x="${t2[0]}" y="${t2[1]}" font-size="${fs}" font-weight="700" text-anchor="middle" dominant-baseline="middle" transform="rotate(${ang.toFixed(2)} ${t2[0]} ${t2[1]})" fill="#000" stroke="#fff" stroke-width="0.7" paint-order="stroke">${fmtDist(ln.length, cfg.distUnit)}</text>`;
   });
 
-  P.curves.forEach(c => {
-    const q = P.ringUtm.filter(u => c.sides.includes(u.side)).map(u => [X(u.E), Y(u.N)]), a = ps[c.from], b = ps[c.to]; if (c.arc * k < 7) return;
-    // on the inner side of the bend's middle, where no letters stand
-    let best = null; q.forEach((p, i) => { if (i < 2 || i > q.length - 3) return; const gap = Math.min(...ps.map(s => Math.hypot(s[0] - p[0], s[1] - p[1]))) - Math.abs(i / q.length - .5) * 3; if (!best || gap > best.gap) best = { gap, i }; });
-    if (!best) return; const p = q[best.i], u = q[best.i - 1], v = q[best.i + 1]; let ang = Math.atan2(v[1] - u[1], v[0] - u[0]) * 180 / Math.PI, l = Math.hypot(v[0] - u[0], v[1] - u[1]) || 1, nx = -(v[1] - u[1]) / l, ny = (v[0] - u[0]) / l;
-    if ((p[0] + nx - cx) ** 2 + (p[1] + ny - cy) ** 2 < (p[0] - cx) ** 2 + (p[1] - cy) ** 2) { nx = -nx; ny = -ny; }
-    if (ang > 90) ang -= 180; if (ang < -90) ang += 180;
-    const x = p[0] + nx * 6.2, y = p[1] + ny * 6.2;
-    s += `<text x="${x}" y="${y}" font-size="1.9" font-weight="700" text-anchor="middle" dominant-baseline="middle" transform="rotate(${ang.toFixed(2)} ${x} ${y})" stroke="#fff" stroke-width="0.7" paint-order="stroke">Curve ${esc(c.name)}: ${fmtDist(c.arc, cfg.distUnit)}</text>`;
+  P.curves.map(curveAt).filter(Boolean).forEach(({ x, y, ang, txt }) => {
+    s += `<text x="${x}" y="${y}" font-size="1.9" font-weight="700" text-anchor="middle" dominant-baseline="middle" transform="rotate(${ang.toFixed(2)} ${x} ${y})" stroke="#fff" stroke-width="0.7" paint-order="stroke">${esc(txt)}</text>`;
   });
 
   // Stations
@@ -273,15 +308,15 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
   const conv = -P.convergence; const cv = dms(Math.abs(conv));
   s += `<text x="${na.x}" y="${na.y + 13}" font-size="1.5" text-anchor="middle" fill="#334">True N ${cv.d}°${String(cv.m).padStart(2, '0')}′${String(Math.round(cv.s)).padStart(2, '0')}″ ${conv >= 0 ? 'E' : 'W'} of Grid N</text>`;
 
-  const barM = niceStep(wE * 0.3, 1.5) * 1, segs = 4, segM = barM / segs;
-  const bx = draw.x + 5, by = draw.y + draw.h - 9;
-  s += `<rect x="${bx - 2}" y="${by - 5}" width="${barM * k + 14}" height="12" fill="#fff" opacity="0.85"/>`;
+  const segs = 4, segM = barM / segs;
+  const bx = barAt.x + 2, by = barAt.y + 5;
+  s += `<rect x="${bx - 2}" y="${by - 5}" width="${barW}" height="12" fill="#fff" opacity="0.85"/>`;
   for (let i = 0; i < segs; i++) s += `<rect x="${bx + i * segM * k}" y="${by}" width="${segM * k}" height="1.4" fill="${i % 2 ? '#fff' : '#000'}" stroke="#000" stroke-width="0.2"/>`;
   for (let i = 0; i <= segs; i++) s += `<text x="${bx + i * segM * k}" y="${by + 4}" font-size="1.7" text-anchor="middle">${fmtNum(i * segM, segM % 1 ? 1 : 0)}</text>`;
   s += `<text x="${bx + barM * k + 2}" y="${by + 4}" font-size="1.7">m</text>`;
   s += `<text x="${bx}" y="${by - 1.6}" font-size="1.9" font-weight="700">SCALE 1:${denom.toLocaleString()}</text>`;
 
-  const lg = { x: draw.x + draw.w - 46, y: draw.y + draw.h - 21 };
+  const lg = { x: legAt.x, y: legAt.y + legH - 19 };
   s += `<g font-size="1.8"><rect x="${lg.x}" y="${lg.y}" width="44" height="19" fill="#fff" stroke="#000" stroke-width="0.2"/>
     <text x="${lg.x + 2}" y="${lg.y + 3.4}" font-weight="700">LEGEND</text>
     <line x1="${lg.x + 2}" y1="${lg.y + 6.5}" x2="${lg.x + 9}" y2="${lg.y + 6.5}" stroke="#c00000" stroke-width="0.55"/><text x="${lg.x + 11}" y="${lg.y + 7.1}">${both ? "Corrected boundary" : "Surveyed boundary"}</text>
@@ -366,7 +401,8 @@ export function plotLocation(stations) {
 
 // What lies on the four sides, as land papers state it
 const f0 = o => ['stone', 'light', 'power'].includes(o.f.type);          // small things that belong on the line
-const sidesOf = p => ['north', 'south', 'east', 'west'].some(k => p[k]) ? `<tr><td>Bounded by</td><td>${['north', 'south', 'east', 'west'].filter(k => p[k]).map(k => `<b>${cap(k)}:</b> ${esc(p[k])}`).join('<br>')}</td></tr>` : '';
+const sidesOf = v => { const p = v.project, by = fourSides(v), q = Object.fromEntries(['north', 'south', 'east', 'west'].map(k => [k, p[k] || by[k]])); return Object.values(q).some(Boolean) ? `<tr><td>Bounded by</td><td>${Object.keys(q).filter(k => q[k]).map(k => `<b>${cap(k)}:</b> ${esc(q[k])}`).join('<br>')}</td></tr>` : ''; };
+const TOP = { path: 1, road: 1, steps: 2, gate: 3 };                   // drawn over other lines
 
 // ---------- Schedules ----------
 const medianAcc = st => { const a = st.map(x => x.acc).sort((p, q) => p - q); return a.length ? a[Math.floor(a.length / 2)] : 0; };
@@ -375,12 +411,19 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
   const work = cfg.copy === 'working', taped = sidesTaped(survey), loc = plotLocation(survey.stations);
   const { svg, denom } = planSVG(survey, P, terrain, cfg, Ad);
   const objs = describe(survey), U = p => toUTM(p.lat, p.lon, P.zone);
+  const mm = key => { const v = P.ringUtm.map(u => u[key]); return (Math.min(...v) + Math.max(...v)) / 2; }, midE = mm('E'), midN = mm('N');
   let sheet2 = null;
   if (objs.length) {
     const pts = objs.filter(o => !o.wide || objs.every(q => q.wide)).flatMap(o => (o.pts || o.ring || [o.c]).map(U).flatMap(u => { const q = o.pts || o.ring ? 0 : o.w / 2; return [{ E: u.E - q, N: u.N - q }, { E: u.E + q, N: u.N + q }]; }));
     pts.nos = objs.map((_, i) => i + 1);
     const d = planSVG(survey, P, terrain, cfg, Ad, pts);
     if (d.denom <= denom * 0.8) sheet2 = d;                 // only when it really shows more
+  }
+  // The way to the land and water that run off the main sheet get a sheet of their own, which shows all of them
+  let sheetWay = null; const ways = objs.filter(o => o.t.geom === 'line' && o.wide);
+  if (ways.length) {
+    const off = ways.flatMap(o => o.pts.map(U)).some(u => !P.ringUtm.length || Math.abs(u.E - midE) * 1000 / denom > 76 || Math.abs(u.N - midN) * 1000 / denom > 68);
+    if (off) { const pts = [...P.ringUtm, ...ways.flatMap(o => o.pts.map(U))]; pts.way = true; pts.nos = objs.map((_, i) => i + 1); pts.no = sheet2 ? 3 : 2; sheetWay = planSVG(survey, P, terrain, cfg, Ad, pts); }
   }
   const st = survey.stations;
   const r95 = s => (s.acc || 0) * ACC_TO_SIGMA * SIGMA_TO_R95;
@@ -394,7 +437,7 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
 
   const head = (title) => `<div class="sch-head"><div><b>${esc(title)}</b><span>${esc(survey.project.name || 'Untitled parcel')}</span></div><div>${drawingNo(survey)}</div></div>`;
 
-  let h = `<div class="page plan-page">${svg}</div>${sheet2 ? `<div class="page plan-page">${sheet2.svg}</div>` : ''}`;
+  let h = `<div class="page plan-page">${svg}</div>${sheet2 ? `<div class="page plan-page">${sheet2.svg}</div>` : ''}${sheetWay ? `<div class="page plan-page">${sheetWay.svg}</div>` : ''}`;
   h += `<div class="page sched">${survey.practice ? '<div class="wm">PRACTICE · SIMULATED GPS</div>' : ''}`;
   h += head('SURVEY SCHEDULES');
 
@@ -435,7 +478,7 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
     <tr><td>Boundary figure</td><td>${P.selfIntersecting ? '⚠ boundary lines cross' : 'Closed, no crossing lines'}</td></tr>
     <tr><td>Datum and projection</td><td>WGS 84, UTM Zone ${P.zone}${P.hemi}</td></tr>
     ${survey.ground === 'grass' ? '<tr><td>Ground cover</td><td>Grass</td></tr>' : ''}
-    ${sidesOf(survey.project)}<tr><td>Location (${loc.at})</td><td data-link="${esc(loc.url)}">${loc.dms}<br>${loc.text}</td></tr>
+    ${sidesOf(survey)}<tr><td>Location (${loc.at})</td><td data-link="${esc(loc.url)}">${loc.dms}<br>${loc.text}</td></tr>
     <tr><td>Date and time of survey</td><td>${fmtDate(surveySpan(survey).start)}, ${fmtSpanIST(survey)}</td></tr>
   </tbody></table></div></div>`;
   else h += `<div><h3>4. Survey quality</h3><table class="tbl kv"><tbody>
@@ -447,11 +490,13 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
     <tr><td>Closure check</td><td>${closure ? `${fmtNum(closure.dist, 2)} m at ${esc(st[0].id)} · 1 : ${Math.round(P.perimeter / Math.max(closure.dist, 0.01)).toLocaleString()}` : survey.method === 'walk' && survey.walkGap != null ? `start–end gap ${fmtNum(survey.walkGap, 2)} m` : 'not observed'}</td></tr>
     <tr><td>Geometry check</td><td>${P.selfIntersecting ? '⚠ boundary lines cross' : 'Simple polygon (no crossing lines)'}</td></tr>
     ${weak.length ? `<tr><td>Weak stations</td><td>⚠ ${weak.join(', ')} (fewer readings than planned)</td></tr>` : ''}
-    ${sidesOf(survey.project)}<tr><td>Location (${loc.at})</td><td data-link="${esc(loc.url)}">${loc.dms}<br>${loc.text}</td></tr>
+    ${sidesOf(survey)}<tr><td>Location (${loc.at})</td><td data-link="${esc(loc.url)}">${loc.dms}<br>${loc.text}</td></tr>
     <tr><td>Date and time of survey</td><td>${fmtDate(surveySpan(survey).start)}, ${fmtSpanIST(survey)}</td></tr>
   </tbody></table></div></div>`;
 
-  let sec = 5;
+  let sec = 5; const beside = nextTo(survey);
+  if (beside.length) h += `<div class="keep"><h3>${sec++}. Adjoining land</h3><table class="tbl"><thead><tr><th>Side</th><th>Direction</th><th>Length (m)</th><th>Length (ft)</th><th>Owner or use</th><th>Survey / plot no.</th></tr></thead><tbody>
+    ${nextTo(survey, true).map(g => `<tr><td class="c b">${esc(g.name)}</td><td>${g.dir}</td><td class="r">${fmtNum(g.length, 2)}</td><td class="r">${fmtNum(g.length / FT, 2)}</td><td><b>${g.e ? esc(nextName(g.e)) : 'Not stated'}</b></td><td>${g.e?.no ? esc(g.e.no) : '—'}</td></tr>`).join('')}</tbody></table></div>`;
   if (work && Ad?.corrected_) {
     const R0 = Ad.Praw, d = P.area - R0.area;
     h += `<h3>${sec++}. Corrections and comparison</h3>
@@ -487,16 +532,16 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
     const size = o => o.t.geom === 'rect' ? `${fmtTape(o.w)} × ${fmtTape(o.l)}<small>${fmtNum(o.w, 2)} × ${fmtNum(o.l, 2)} m · ${fmtNum(o.area / FT ** 2, 0)} sq ft${o.f.marked?.w || o.f.marked?.l ? ' · from marked corners' : ''}</small>`
       : o.t.geom === 'round' ? `${fmtTape(o.w)} ${o.t.cat === 'tree' ? 'spread' : 'across'}<small>${fmtNum(o.w, 2)} m</small>`
       : o.t.geom === 'poly' ? `${fmtNum(o.area / FT ** 2, 0)} sq ft<small>${fmtNum(o.area, 1)} m²</small>`
-      : o.side ? `${fmtTape(o.length)} wide<small>${fmtNum(o.length, 2)} m</small>` : `${o.wide && o.f.w ? `${fmtTape(o.f.w)} wide, ` : ''}${fmtTape(o.length)} long<small>${fmtNum(o.length, 2)} m${o.grade ? ` · fall ${fmtNum(o.f.fall, 2)} m, ${fmtNum(o.grade, 1)}%` : f0(o)}</small>`;
+      : o.side ? `${fmtTape(o.length)} wide<small>${fmtNum(o.length, 2)} m</small>` : `${o.f.type === 'steps' && o.f.n ? `${o.f.n} steps, ` : ''}${o.wide && o.f.w ? `${fmtTape(o.f.w)} wide, ` : ''}${o.f.deep ? `${fmtTape(o.f.deep)} deep, ` : ''}${fmtTape(o.length)} long<small>${fmtNum(o.length, 2)} m${o.drop ? ` · ${fmtTape(o.drop)} high in all` : ''}${o.grade ? ` · fall ${fmtNum(o.f.fall, 2)} m, ${fmtNum(o.grade, 1)}%` : f0(o)}</small>`;
     const f0 = o => o.f.type === 'slope' ? ' · fall not measured' : '';
     const how = f => f.gaps ? (work ? `Tape to ${f.gaps.map(g => `${esc(g.a)} side (${fmtTape(g.d)})`).join(' and ')}` : 'Tape to boundary') : !work ? (f.tie ? `Tape from ${esc(f.tie.a)} and ${esc(f.tie.b)}` : f.src === 'gps' ? 'GNSS' : 'Site image') : f.tie ? `Tape from ${esc(f.tie.a)} (${fmtTape(f.tie.da)}) and ${esc(f.tie.b)} (${fmtTape(f.tie.db)})` : f.src === 'gps' ? `GPS, ±${fmtNum(f.acc || 0, 1)} m` : 'On satellite image';
     const roof = objs.filter(o => o.building);
     h += `<h3>${sec++}. Objects on the plan</h3>
     <table class="tbl objs"><thead><tr><th>No.</th><th></th><th>Object</th><th>Size</th><th>Nearest boundary</th><th>Position from</th></tr></thead><tbody>
     ${objs.map((o, i) => `<tr><td class="c b">${i + 1}</td><td class="c">${iconSVG(o.f.type, 22)}</td><td><b>${esc(o.name)}</b>${o.f.name ? `<small>${esc(o.t.name)}</small>` : ''}</td><td>${size(o)}</td>
-      <td>${o.set ? `${ftin(o.set.d)}<small>to side ${esc(o.set.side)}${o.set.inside || f0(o) ? '' : ', outside or crossing'}</small>` : o.side ? `On side ${esc(o.side)}<small>${ftin(o.f.on.at)} from ${esc(o.f.on.a)}</small>` : '—'}</td><td>${o.side ? 'Tape along the side' : o.pts ? (work ? 'Points marked on the map' : 'Site image') : how(o.f)}</td></tr>`).join('')}
+      <td>${o.set ? `${ftin(o.set.d)}<small>to side ${esc(o.set.side)}${o.set.inside || f0(o) ? '' : ', outside or crossing'}</small>` : o.side ? `On side ${esc(o.side)}<small>${ftin(o.f.on.at)} from ${esc(o.f.on.a)}</small>` : o.along ? `Beside ${esc(o.along)}<small>${{ out: 'outside the boundary', in: 'inside the boundary', on: 'on the boundary line' }[o.f.along.where]}</small>` : o.meets ? `Meets side ${esc(o.meets)}<small>${ftin(o.f.meet.at)} from ${esc(o.f.meet.a)}</small>` : o.f.of ? 'On the path' : '—'}</td><td>${o.side ? 'Tape along the side' : o.along ? 'The boundary' : o.f.of && o.f.src === 'tape' ? 'Tape along the path' : o.f.src === 'walk' ? `Walked with GNSS${work && o.f.acc ? `, ±${fmtNum(o.f.acc, 1)} m` : ''}` : o.pts ? (work ? 'Points marked on the map' : 'Site image') : how(o.f)}</td></tr>`).join('')}
     ${roof.length ? `<tr class="b"><td colspan="3" class="r">Ground covered by buildings</td><td colspan="3" class="l">${fmtNum(roof.reduce((a, o) => a + o.area, 0) / FT ** 2, 0)} sq ft (${fmtNum(roof.reduce((a, o) => a + o.area, 0), 1)} m²), ${(roof.reduce((a, o) => a + o.area, 0) / P.area * 100).toFixed(1)}% of the plot</td></tr>` : ''}</tbody></table>
-    <p class="note">Buildings and tree spreads are drawn to scale; objects too small to see at 1:${denom.toLocaleString()} are enlarged. ${sheet2 ? `The site detail plan shows them at 1:${sheet2.denom.toLocaleString()}. ` : ''}The black mark on a building is its front. Sizes are as entered by tape, or taken from the marked corners where stated.${work ? ' Positions from GPS or the satellite image can be out by several metres, so distances to the boundary are only as good as the position; taped positions are the most exact.' : objs.some(o => !o.f.tie) ? ' Positions not taken by tape are approximate.' : ''}</p>`;
+    <p class="note">Buildings and tree spreads are drawn to scale; objects too small to see at 1:${denom.toLocaleString()} are enlarged. ${sheet2 ? `The site detail plan shows them at 1:${sheet2.denom.toLocaleString()}. ` : ''}${sheetWay ? `The land and access plan shows the whole way at 1:${sheetWay.denom.toLocaleString()}. ` : ''}The black mark on a building is its front. Sizes are as entered by tape, or taken from the marked corners where stated.${work ? ' Positions from GPS or the satellite image can be out by several metres, so distances to the boundary are only as good as the position; taped positions are the most exact.' : objs.some(o => !o.f.tie) ? ' Positions not taken by tape are approximate.' : ''}</p>`;
   }
   if (terrain?.stats) {
     const t = terrain.stats;

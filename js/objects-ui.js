@@ -2,12 +2,15 @@
 import * as G from './geo.js';
 import * as GPS from './gps.js';
 import * as F from './features.js';
+import { nextTo, nextName, nextNo, sideLine, plotSketch, askNeighbours } from './beside.js';
 import { CATS, TYPES, typeOf, drawSymbol, iconSVG, lettering } from './symbols.js';
 
 const esc0 = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
 const $ = id => document.getElementById(id);
 const FACES = [['N', 0], ['NE', 45], ['E', 90], ['SE', 135], ['S', 180], ['SW', 225], ['W', 270], ['NW', 315]];
+const LAYER = { gate: 3, steps: 2, path: 1, road: 1 };                      // what is drawn on top of what
+const BENDS = ['path', 'road', 'stream', 'trench'];                       // lines that may curve, and can be recorded by walking
 const metresPerPx = (lat, z) => 156543.03392804097 * Math.cos(lat * Math.PI / 180) / 2 ** z;
 
 // Draws every object of a survey into a Leaflet layer group. Reused by the result map.
@@ -16,7 +19,11 @@ export function drawFeatures(map, group, survey, { selected, draggable = false, 
   const z = map.getZoom(), marks = {};
   if (survey.ground === 'grass') L.polygon(G.outline(survey.stations).map(p => [p.lat, p.lon]), { stroke: false, fillOpacity: .62, className: 'grass-fill', interactive: false }).addTo(group);
   const tag = (p, f, dy) => { if (z >= 18) L.marker([p.lat, p.lon], { interactive: false, zIndexOffset: 300, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="obj-tag" style="top:${dy}px">${esc0(lettering(f))}</div>` }) }).addTo(group); };
-  [...(survey.features || [])].sort((a, b) => (a.type === 'gate') - (b.type === 'gate')).forEach(f => {
+  if (z >= 17) nextTo(survey).forEach(g => {                                    // names of the neighbours, just outside the land
+    const l = sideLine(g.sides, survey.stations), half = F.lineLength(l) / 2, m = F.cut(l, half, half + .01)[0], c = survey.stations.reduce((a, p) => ({ lat: a.lat + p.lat / survey.stations.length, lon: a.lon + p.lon / survey.stations.length }), { lat: 0, lon: 0 });
+    let b = G.quickBearing(c, m) * Math.PI / 180, r = 26 * metresPerPx(m.lat, z), p = G.offsetLatLon(m.lat, m.lon, Math.sin(b) * r, Math.cos(b) * r);
+    L.marker([p.lat, p.lon], { interactive: false, zIndexOffset: 250, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="next-tag" style="transform:translate(${(-50 + Math.sin(b) * 48).toFixed(0)}%,${(-50 - Math.cos(b) * 40).toFixed(0)}%)">${esc0(nextName(g.e))}${g.e.no ? `<small>${esc0(nextNo(g.e))}</small>` : ''}</div>` }) }).addTo(group); });
+  [...(survey.features || [])].sort((a, b) => (LAYER[a.type] || 0) - (LAYER[b.type] || 0)).forEach(f => {
     const t = TYPES[f.type]; if (!t) return;
     const sel = f.id === selected, pick = onPick ? () => onPick(f.id) : null;
     if (t.geom === 'line' || t.geom === 'poly') {
@@ -29,6 +36,13 @@ export function drawFeatures(map, group, survey, { selected, draggable = false, 
       else if (t.geom === 'poly') add({ color: t.color, weight: 2.5, fillColor: t.fill, fillOpacity: .6 });
       else if (f.type === 'path') { add({ color: t.color, weight: wide + 3 }); add({ color: '#efe6d4', weight: wide }); }
       else if (f.type === 'road') { add({ color: t.color, weight: wide }); add({ color: '#fff', weight: 1.5, dashArray: '8 7' }); }
+      else if (f.type === 'trench' || f.type === 'steps') {
+        const wet = f.type === 'trench';
+        add({ color: wet ? '#7b5a38' : t.color, weight: wide + (wet ? 4 : 3), lineCap: 'butt' }); add({ color: wet ? '#3fa0dc' : '#eceff1', weight: wide, lineCap: 'butt' });
+        if (wet) add({ color: '#d9f0ff', weight: Math.max(2, wide * .35), dashArray: '9 13', className: f.flow === 0 ? '' : 'water-flow', lineCap: 'round' }); else add({ color: t.color, weight: wide, dashArray: '2 6', lineCap: 'butt' });
+        if (!wet || f.flow !== 0) { const all = F.linePts(f), len = F.lineLength(all); (wet ? [.33, .8] : [.97]).forEach(k => { const [p, q] = F.cut(all, len * k - Math.min(1, len * .03), len * k); if (!q) return;
+          L.marker([q.lat, q.lon], { interactive: false, zIndexOffset: 100, icon: L.divIcon({ className: '', iconSize: [18, 18], html: `<svg width="18" height="18" viewBox="-11 -11 22 22" style="transform:rotate(${G.quickBearing(p, q)}deg)"><path d="M0 -8L7 7L0 3L-7 7Z" fill="${wet ? '#0d5f9c' : '#b3341e'}" stroke="#fff" stroke-width="1.6"/></svg>` }) }).addTo(group); }); }
+      }
       else if (f.type === 'gate') { add({ color: '#fff', weight: 9, lineCap: 'butt' }); add({ color: '#0b6b50', weight: 4, lineCap: 'butt' }); f.pts.forEach(p => L.circleMarker([p.lat, p.lon], { radius: 4.5, color: '#fff', weight: 1.5, fillColor: t.color, fillOpacity: 1, interactive: false }).addTo(group)); }
       else if (f.type === 'power') { add({ color: '#fff', weight: 5 }); add({ color: t.color, weight: 3, dashArray: '10 5' }); }
       else if (f.type === 'fence') { add({ color: '#fff', weight: 4 }); add({ color: t.color, weight: 3, dashArray: '2 7' }); }
@@ -38,9 +52,9 @@ export function drawFeatures(map, group, survey, { selected, draggable = false, 
         L.marker([e.lat, e.lon], { interactive: false, icon: L.divIcon({ className: '', iconSize: [22, 22], html: `<svg width="22" height="22" viewBox="-11 -11 22 22" style="transform:rotate(${b}deg)"><path d="M0 -4L7 9H-7Z" fill="${t.color}" stroke="#fff" stroke-width="1.5"/></svg>` }) }).addTo(group);
       } else { add({ color: '#fff', weight: 6 }); add({ color: t.color, weight: 4 }); }
       if (f.type === 'mark' && !f.name) tag({ lat: f.pts.reduce((a, p) => a + p.lat, 0) / f.pts.length, lon: f.pts.reduce((a, p) => a + p.lon, 0) / f.pts.length }, { type: 'mark', name: 'Tap to choose' }, -8);
-      else tag(t.geom === 'poly' ? { lat: f.pts.reduce((a, p) => a + p.lat, 0) / f.pts.length, lon: f.pts.reduce((a, p) => a + p.lon, 0) / f.pts.length } : { lat: (f.pts[0].lat + f.pts[1].lat) / 2, lon: (f.pts[0].lon + f.pts[1].lon) / 2 }, f, 8);
+      else tag(t.geom === 'poly' ? { lat: f.pts.reduce((a, p) => a + p.lat, 0) / f.pts.length, lon: f.pts.reduce((a, p) => a + p.lon, 0) / f.pts.length } : (() => { const q = F.linePts(f), h = F.lineLength(q) / 2; return F.cut(q, h, h + .01)[0]; })(), f, 8);
       if (pick) add({ color: '#000', weight: 28, opacity: 0, fill: false });                    // wide strip, easy to tap with a finger
-      if (sel && onVertex) f.pts.forEach((p, i) => {
+      if (sel && onVertex && !f.along && !f.of) f.pts.forEach((p, i) => {
         L.marker([p.lat, p.lon], { draggable: true, zIndexOffset: 900, icon: L.divIcon({ className: '', iconSize: [30, 30], html: '<div class="vtx"></div>' }) }).addTo(group)
           .on('dragend', e => { const q = e.target.getLatLng(); onVertex(f.id, i, { lat: q.lat, lon: q.lng }); });
       });
@@ -68,6 +82,8 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
   const ringOf = () => G.outline(st).map(p => [p.lat, p.lon]);
   const find = id => s.features.find(f => f.id === id);
   const persist = () => save(s);
+  const WAY = f => f.type === 'path' || f.type === 'road', uid = () => 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+  let trk = null;
 
   // Centre of the part of the map that the sheet does not cover.
   function focusPx() {
@@ -79,8 +95,8 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     const size = map.getSize(), f = focusPx(), q = map.project([p.lat, p.lon ?? p.lng], zoom).add([size.x / 2 - f.x, size.y / 2 - f.y]);
     map.setView(map.unproject(q, zoom), zoom, { animate: false });
   }
-  function fit() {
-    const b = L.latLngBounds(ringOf()), m = $('mapObjects').getBoundingClientRect(), p = sheet().getBoundingClientRect(), side = p.width < m.width - 40;
+  function fit(more = []) {
+    const b = L.latLngBounds([...ringOf(), ...more.map(p => [p.lat, p.lon])]), m = $('mapObjects').getBoundingClientRect(), p = sheet().getBoundingClientRect(), side = p.width < m.width - 40;
     map.fitBounds(b, { paddingTopLeft: [30, 40], paddingBottomRight: side ? [p.width + 30, 40] : [30, m.height - (p.top - m.top) + 24], animate: false });
   }
 
@@ -105,11 +121,12 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     st.forEach(p => L.marker([p.lat, p.lon], { interactive: false, icon: L.divIcon({ className: '', html: `<div class="stn-label">${esc(p.id)}</div>`, iconSize: null, iconAnchor: [9, 10] }) }).addTo(base));
     warn(); drawFeatures(map, group, { ...s, stations: st }, { selected: sel, draggable: mode !== 'place', onPick: mode === 'place' ? null : id => select(id),
       onMove: (id, c) => { const f = find(id), a = F.anchorFromCentre(f, c); delete f.tie; delete f.gaps; f.lat = a.lat; f.lon = a.lon; delete f.acc; f.src = 'map'; persist(); select(id); },
-      onVertex: (id, i, p) => { const f = find(id); if (f.type === 'gate' && f.on) { const o = F.onBoundary(p, st), L = F.sideLength(o.a, st); f.on = { a: o.a, w: f.on.w, at: Math.max(0, Math.min(L - f.on.w, o.at - (i ? f.on.w : 0))) }; } else { if (!i) delete f.from; f.pts[i] = p; } F.settle(s.features, st); persist(); select(id); } });
+      onVertex: (id, i, p) => { const f = find(id); if (f.type === 'gate' && f.on) { const o = F.onBoundary(p, st), L = F.sideLength(o.a, st); f.on = { a: o.a, w: f.on.w, at: Math.max(0, Math.min(L - f.on.w, o.at - (i ? f.on.w : 0))) }; } else { if (!i) { delete f.from; delete f.meet; } f.pts[i] = p; if (!i && WAY(f)) F.joinLand(f, st, Math.max(.5, 14 * metresPerPx(p.lat, map.getZoom()))); } F.settle(s.features, st); persist(); select(id); } });
     if (draft?.pts?.length) {
       const c = TYPES[draft.type].color;
-      L.polyline(draft.pts.map(p => [p.lat, p.lon]), { color: '#fff', weight: 6, interactive: false }).addTo(group);
-      L.polyline(draft.pts.map(p => [p.lat, p.lon]), { color: c, weight: 4, interactive: false }).addTo(group);
+      const dl = F.linePts(draft).map(p => [p.lat, p.lon]);
+      L.polyline(dl, { color: '#fff', weight: 6, interactive: false }).addTo(group);
+      L.polyline(dl, { color: c, weight: 4, interactive: false }).addTo(group);
       draft.pts.forEach(p => L.marker([p.lat, p.lon], { interactive: false, icon: L.divIcon({ className: '', iconSize: [30, 30], html: '<div class="vtx"></div>' }) }).addTo(group));
     }
     live = null; if (mode === 'place' && draft?.pts?.length) { const q = draft.pts.at(-1), c = focusLL(); live = L.polyline([[q.lat, q.lon], [c.lat, c.lon]], { color: '#ffd400', weight: 2.5, dashArray: '5 6', interactive: false }).addTo(group); }
@@ -128,18 +145,19 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     const spot = focusLL(); mode = 'menu'; sel = null; draft = null;
     const list = s.features;
     sheet().innerHTML = `<div class="sheet-head"><div><div class="step-k">After the boundary</div><div class="step-t">Add to the plan</div></div><button class="btn sm" id="oDone">Done</button></div>
-      <div class="btn-grid"><button class="btn primary big" id="oMark">Mark a building</button><button class="btn big" id="oGate">Add a gate</button></div>
-      <p class="hint" style="margin:8px 0 12px">Mark the corners of a house, pool or lawn, then choose what it is. The picture takes the size and shape you marked. For a gate, give the side and its distance from a corner, then add the road that leads to it. For trees, or to type a size, pick from below.</p>
+      <div class="btn-grid tasks"><button class="btn" id="oNext">${iconSVG('stone', 30)}<span>Neighbours</span></button><button class="btn" id="oWay">${iconSVG('path', 30)}<span>Pathway</span></button><button class="btn" id="oTrench">${iconSVG('trench', 30)}<span>Water trench</span></button><button class="btn" id="oGate">${iconSVG('gate', 30)}<span>Gate</span></button></div>
+      <button class="btn primary big wide" id="oMark">Mark a building</button>
+      <p class="hint" style="margin:8px 0 12px">Mark the corners of a house, pool or lawn, then choose what it is. The picture takes the size and shape you marked. For trees, or to type a size, pick from below.</p>
       <div class="seg" role="tablist">${Object.entries(CATS).map(([k, n]) => `<button role="tab" aria-selected="${k === cat}" data-cat="${k}">${n}</button>`).join('')}</div>
       <div class="obj-grid">${Object.entries(TYPES).filter(([, t]) => t.cat === cat).map(([k, t]) => `<button data-type="${k}">${iconSVG(k, 46)}<span>${t.name}</span></button>`).join('')}</div>
       ${s.ground === 'grass' ? `<h2 class="sec">Ground</h2><div class="obj-list"><button id="oGround">${iconSVG('lawn', 28)}<span>Grass, full boundary</span></button></div>` : ''}
       ${list.length ? `<h2 class="sec">On this plan (${list.length})</h2><div class="obj-list">${list.map(f => `<button data-pick="${f.id}">${iconSVG(f.type, 28)}<span>${esc(f.name || typeOf(f).name)}</span></button>`).join('')}</div>` : ''}`;
     $('oDone').onclick = () => onDone();
     if ($('oGround')) $('oGround').onclick = askGrass;
-    $('oGate').onclick = addGate;
+    $('oGate').onclick = addGate; $('oNext').onclick = neighbours; $('oWay').onclick = () => addWay(); $('oTrench').onclick = () => trench();
     $('oMark').onclick = () => start('mark');
     sheet().querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { cat = b.dataset.cat; menu(); });
-    sheet().querySelectorAll('[data-type]').forEach(b => b.onclick = () => b.dataset.type === 'lawn' ? askGrass() : b.dataset.type === 'gate' ? addGate() : start(b.dataset.type));
+    sheet().querySelectorAll('[data-type]').forEach(b => b.onclick = () => b.dataset.type === 'lawn' ? askGrass() : b.dataset.type === 'gate' ? addGate() : b.dataset.type === 'trench' ? trench() : ['path', 'road'].includes(b.dataset.type) ? addWay(b.dataset.type) : start(b.dataset.type));
     sheet().querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { const f = find(b.dataset.pick); select(f.id); centreOn(f.pts ? f.pts[0] : F.centre(f, st)); });
     sheet().scrollTop = 0; centreOn(spot); redraw();
   }
@@ -163,10 +181,98 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     const f = { id: 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), type: 'gate', src: 'tape', on: g.on, pts: F.gatePts(g.on, st) }; if (g.name) f.name = g.name;
     s.features.push(f); persist(); centreOn(F.middle(f.pts), Math.max(19, map.getZoom())); select(f.id);
   }
+  // ---- Neighbours: asked side by side, with a small drawing of the side ----
+  async function neighbours() { const ok = await askNeighbours(s, st, { modal, save, fmtLen }), n = nextTo({ ...s, stations: st }, true), left = n.filter(g => !g.e).length; menu(); toast(ok || !left ? left ? `Saved. ${left} side${left > 1 ? 's' : ''} not known yet.` : 'All sides have a neighbour' : 'Saved so far. Tap Neighbours to go on.', 3500); }
+
+  // ---- The way to the land: walk it, or mark it on the picture ----
+  async function addWay(type = 'path') {
+    const a = await modal(`<h3>Pathway to the land</h3><p><b>Walking it is the easiest way when it bends or has steps.</b> Start where the path meets your land, walk to the house or road, and the app draws every bend. You can also walk it the other way.</p>
+      <label>What is it?<select id="wT"><option value="path" ${type === 'path' ? 'selected' : ''}>Footpath</option><option value="road" ${type === 'road' ? 'selected' : ''}>Road</option></select></label><label>Width, if measured${lenInputs('wW')}</label>`,
+    [{ label: 'Mark it on the map', value: 'draw' }, { label: 'Walk it', value: 'walk', cls: 'primary' }, { label: 'Cancel', value: null }]);
+    if (!a) return; const t = $('wT').value, w = readTape('wW');
+    if (a === 'walk') return walk(t, w > 0 ? w : undefined);
+    start(t); if (w > 0) draft.w = w; toast('Begin where the path meets the land. Add a point at every bend; the line is drawn smooth.', 5000);
+  }
+  function walk(type, w) {
+    mode = 'walk'; sel = null; draft = null; trk = { type, w, on: false, fixes: [], steps: [], line: L.polyline([], { color: '#ffd400', weight: 5, interactive: false }).addTo(map) };
+    startGps(); GPS.keepAwake(true); trk.off = GPS.onFix(f => { if (f) onWalk(f); }); walkSheet(); redraw();
+  }
+  function onWalk(f) {
+    if (!trk) return; trk.acc = f.acc;
+    const q = trk.fixes.at(-1);
+    if (trk.on && f.acc <= 30 && (!q || G.quickDist(q, f) >= 1.5)) { trk.fixes.push({ lat: f.lat, lon: f.lon, acc: f.acc }); trk.line.addLatLng([f.lat, f.lon]); }
+    if (trk.on || !trk.seen) { trk.seen = true; centreOn(f, Math.max(19, map.getZoom())); }
+    if ($('wLen')) { $('wLen').textContent = fmtLen(F.lineLength(trk.fixes)); $('wAcc').textContent = `±${Math.round(f.acc)} m`; $('wAcc').classList.toggle('bad', f.acc > 12); $('wGo').disabled = false; }
+  }
+  function walkSheet() {
+    const up = trk.steps.at(-1), open = up && up.j == null, began = trk.fixes.length > 0;
+    sheet().innerHTML = `<div class="sheet-head"><div class="obj-title">${iconSVG(trk.type, 40)}<div class="step-t">${!began && !trk.on ? 'Stand at one end of it' : open ? 'Walk to the end of the steps' : trk.on ? 'Walk along the middle' : 'Paused'}</div></div><button class="btn sm" id="wX">Cancel</button></div>
+      <div class="facts"><div><span>Walked</span><b id="wLen">${fmtLen(F.lineLength(trk.fixes))}</b></div><div><span>GPS</span><b id="wAcc">${trk.acc ? `±${Math.round(trk.acc)} m` : 'Finding…'}</b></div><div><span>Steps</span><b>${trk.steps.filter(x => x.j != null).length || 'None'}</b></div></div>
+      <div class="actions"><button class="btn ${trk.on ? '' : 'primary'} big ${trk.on || began ? '' : 'span'}" id="wGo" ${trk.acc ? '' : 'disabled'}>${trk.on ? 'Pause' : began ? 'Go on' : 'Start walking'}</button>
+        ${began || trk.on ? '<button class="btn primary big" id="wEnd">Finish</button>' : ''}
+        ${trk.on ? `<button class="btn span ${open ? 'ok' : ''}" id="wStep">${open ? 'Steps end here' : 'Steps start here'}</button>` : ''}</div>
+      <p class="hint" style="margin:10px 0 0">Hold the phone up in front of you and walk slowly. Under thick trees GPS can be out by several metres; you can drag any bend into place afterwards.</p>`;
+    $('wX').onclick = async () => { if (trk.fixes.length > 3 && !await confirmBox('Throw away this walk?', 'The path you walked will not be saved.', 'Throw away', 'danger')) return; endWalk(); menu(); };
+    $('wGo').onclick = () => { trk.on = !trk.on; if (trk.on && GPS.isSimulating()) GPS.simulator().walkLoop(); walkSheet(); };
+    if ($('wEnd')) $('wEnd').onclick = async () => { const f = saveWalk(); if (!f) return; await askSteps(f); persist(); select(f.id); fit(f.pts); };
+    if ($('wStep')) $('wStep').onclick = () => { const i = Math.max(0, trk.fixes.length - 1); if (open) { if (i > up.i) up.j = i; else return toast('Walk along the steps first.'); } else trk.steps.push({ i }); walkSheet(); };
+  }
+  function endWalk() { trk?.off?.(); trk?.line.remove(); trk = null; GPS.keepAwake(false); }
+  let flights = [];
+  function saveWalk() {
+    const T = trk; if (T.fixes.length < 3 || F.lineLength(T.fixes) < 3) { toast('Walk a little further first.'); return null; }
+    const c = F.cleanWalk(T.fixes), f = { id: uid(), type: T.type, src: 'walk', smooth: true, acc: +GPS.median(T.fixes.map(x => x.acc)).toFixed(1), pts: c.pts }; if (T.w) f.w = T.w;
+    const r = BENDS.includes(T.type) && T.type !== 'trench' && T.type !== 'stream' ? F.joinLand(f, st, 10) : null;
+    s.features.push(f); const len = F.lineLength(F.linePts(f));
+    flights = T.steps.map(x => { let a = c.share[x.i], b = c.share[x.j ?? T.fixes.length - 1]; if (r === 'turned') [a, b] = [1 - b, 1 - a]; return { at: a * len, len: (b - a) * len }; }).filter(x => x.len > .3);
+    endWalk(); if (r === false) toast('This path does not reach the land yet. Drag its nearest end to the boundary.', 5000); return f;
+  }
+  async function askSteps(host) { for (const x of flights) { const q = await stepsDialog(host, x, flights.length > 1 ? flights.indexOf(x) + 1 : 0); if (q) s.features.push(q); } flights = []; F.settle(s.features, st); }
+  // Steps lie on a path: how far along it they begin, how long they are, how many, and which way they go down.
+  async function stepsDialog(host, x, no = 0, old) {
+    const L = F.lineLength(F.linePts(host)); let out = null, k = old?.of || x || {};
+    const check = () => { const say = m => { $('xMsg').hidden = false; $('xMsg').textContent = m; return false; }, at = readTape('sAt') || 0, len = readTape('sLen'), n = Math.round(+$('sN').value || 0), rise = readTape('sR');
+      if (!(len > 0)) return say('Enter the length of the steps along the path.'); if (at + len > L + .05) return say(`The path is ${fmtLen(L)} long. The steps would end past it.`);
+      out = { ...(old || { id: uid(), type: 'steps', src: host.src === 'walk' && x ? 'walk' : 'tape' }), of: { id: host.id, at, len: Math.min(len, L - at), ...($('sD').value === 'up' ? { up: true } : {}) }, pts: F.cut(F.linePts(host), at, at + len) };
+      if (n > 0) out.n = n; else delete out.n; if (rise > 0) out.rise = rise; else delete out.rise; if (host.w && !out.w) out.w = host.w; return true; };
+    return await modal(`<h3>Steps${no ? ` (${no})` : ''}</h3><p>${host.meet || host.from ? 'The path begins at your land.' : 'Measure from the first end of the path.'}</p>
+      <label>How many steps?<input id="sN" type="number" inputmode="numeric" min="0" step="1" value="${old?.n || ''}"></label>
+      <label>Walking away from the land, they go<select id="sD"><option value="down">Down</option><option value="up" ${k.up ? 'selected' : ''}>Up</option></select></label>
+      <label>From the start of the path to the first step${lenInputs('sAt', k.at)}</label><label>Length of all the steps along the path${lenInputs('sLen', k.len)}</label><label>Height of one step (optional)${lenInputs('sR', old?.rise)}</label>
+      <div class="warnbox" id="xMsg" hidden></div>`, [{ label: 'Cancel', value: false }, { label: 'Save steps', value: true, cls: 'primary', check }]) ? out : null;
+  }
+
+  // ---- Water trench: along the boundary from one corner to another, or drawn anywhere ----
+  async function trench(old) {
+    const ids = st.map(p => p.id), opt = v => ids.map(i => `<option ${i === v ? 'selected' : ''}>${esc(i)}</option>`).join(''), near = F.onBoundary(focusLL(), st).a, was = old?.along, al = was ? { a: was.rev ? was.b : was.a, b: was.rev ? was.a : was.b, where: was.where } : { a: near, b: ids[(ids.indexOf(near) + 1) % ids.length], where: 'out' }; let out = null;
+    const len = (a, b) => F.alongSides(a, b, st).reduce((q, k) => q + F.sideLength(ids[k], st), 0), route = (a, b) => [a, ...F.alongSides(a, b, st).map(k => ids[(k + 1) % ids.length])].filter((x, i, q) => i === 0 || i === q.length - 1 || !st[ids.indexOf(x)].curve);
+    const check = () => { const say = m => { $('xMsg').hidden = false; $('xMsg').textContent = m; return false; }, a = $('tA').value, b = $('tB').value, w = readTape('tW'), deep = readTape('tD');
+      if (a === b) return say('Pick two different corners.'); if (!(w > 0)) return say('Enter the width of the trench.');
+      const back = $('tWay').value === 'back', fl = +$('tF').value;           // kept in the order of the boundary; the flow is kept from the first corner chosen
+      out = { ...(old || { id: uid(), type: 'trench', src: 'tape' }), w, along: { a: back ? b : a, b: back ? a : b, where: $('tP').value, ...(back ? { rev: true } : {}) }, flow: fl * (back ? -1 : 1) || 0 }; if (deep > 0) out.deep = deep; else delete out.deep; if (old && (old.along?.a !== out.along.a || old.along?.b !== out.along.b)) { delete out.pre; delete out.post; } return true; };
+    const p = modal(`<h3>Water trench</h3><p>Choose the corners between which it runs beside your land.</p><div id="tPic"></div>
+      <div class="tie even"><label>From corner<select id="tA">${opt(al.a)}</select></label><label>To corner<select id="tB">${opt(al.b)}</select></label></div>
+      <label>Which way round?<select id="tWay"><option value="on"></option><option value="back"></option></select></label>
+      <div class="tie even"><label>Width${lenInputs('tW', old?.w || .6096)}</label><label>Depth (optional)${lenInputs('tD', old?.deep)}</label></div>
+      <label>Where is it?<select id="tP">${[['out', 'Just outside the boundary'], ['in', 'Inside your land, along the boundary'], ['on', 'On the boundary line itself']].map(([v, t]) => `<option value="${v}" ${v === al.where ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label>The water flows<select id="tF"><option value="1"></option><option value="-1" ${old?.flow === (was?.rev ? 1 : -1) ? 'selected' : ''}></option><option value="0" ${old?.flow === 0 ? 'selected' : ''}>Not known</option></select></label><div class="warnbox" id="xMsg" hidden></div>`,
+    [...(old ? [] : [{ label: 'Draw or walk it instead', value: 'draw' }]), { label: 'Cancel', value: null }, { label: 'Save trench', value: 'save', cls: 'primary', check }]);
+    const paint = () => { const a = $('tA').value, b = $('tB').value, W = $('tWay'), F1 = $('tF'), back = W.value === 'back'; F1.options[0].textContent = `From ${a} towards ${b}`; F1.options[1].textContent = `From ${b} towards ${a}`;
+      W.options[0].textContent = `${route(a, b).join(' → ')}, ${fmtLen(len(a, b))}`; W.options[1].textContent = `${route(b, a).reverse().join(' → ')}, ${fmtLen(len(b, a))}`; $('tPic').innerHTML = plotSketch(st, back ? F.alongSides(b, a, st) : F.alongSides(a, b, st), '#2b8fd0'); };
+    const pick = () => { $('tWay').value = len($('tB').value, $('tA').value) < len($('tA').value, $('tB').value) ? 'back' : 'on'; paint(); };
+    if (was) { $('tWay').value = was.rev ? 'back' : 'on'; paint(); } else pick(); $('tA').onchange = $('tB').onchange = pick; $('tWay').onchange = paint;
+    const r = await p; if (!r) return;
+    if (r === 'draw') { const w = readTape('tW'), a = await modal('<h3>Water trench</h3><p>Mark it in the direction the water flows. A corner of the land is caught when the cross is close to it.</p>', [{ label: 'Mark it on the map', value: 'draw' }, { label: 'Walk along it', value: 'walk', cls: 'primary' }, { label: 'Cancel', value: null }]); if (a === 'walk') walk('trench', w); else if (a) { start('trench'); if (w > 0) draft.w = w; } return; }
+    if (old) s.features[s.features.indexOf(old)] = out; else s.features.push(out);
+    out.pts = [st[0], st[1]]; F.settle(s.features, st); persist(); select(out.id); fit(out.pts);
+  }
+  // A trench along the land often runs on past the corner: more points are added to that end.
+  function runOn(f, end) { start('trench'); draft.host = f.id; draft.end = end; draft.w = f.w; const p = f.flow === -1 ? [...f.pts].reverse() : f.pts; draft.pts = [{ ...(end === 'post' ? p.at(-1) : p[0]) }]; centreOn(draft.pts[0], Math.max(19, map.getZoom())); placeSheet(); redraw(); toast('Now mark where it goes on, point by point.', 4000); }
+
   // The way in: a road or path that begins in the middle of the gate and is drawn outwards from there.
   async function wayIn(g) {
     const t = await modal('<h3>What leads to this gate?</h3><p>It starts at the gate. Then mark points along it, as far as you want to show.</p>', [{ label: 'Road', value: 'road', cls: 'primary' }, { label: 'Footpath', value: 'path' }, { label: 'Cancel', value: null }]); if (!t) return;
-    start(t); draft.from = g.id; draft.pts = [F.middle(g.pts)]; centreOn(draft.pts[0], Math.max(19, map.getZoom())); placeSheet(); redraw();
+    start(t); draft.from = g.id; delete draft.meet; draft.pts = [F.middle(g.pts)]; centreOn(draft.pts[0], Math.max(19, map.getZoom())); placeSheet(); redraw();
   }
 
   // ---- Sheet: placing ----
@@ -174,7 +280,7 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     const t = TYPES[type];
     draft = { type, ...(like || {}), id: 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5) };
     delete draft.from; delete draft.tie; delete draft.gaps; delete draft.name; delete draft.at; delete draft.acc;
-    if (t.geom === 'rect') { draft.w ??= t.w; draft.l ??= t.l; draft.rot ??= 180; } else if (t.geom === 'round') draft.d ??= t.d; else draft.pts = [];
+    if (t.geom === 'rect') { draft.w ??= t.w; draft.l ??= t.l; draft.rot ??= 180; } else if (t.geom === 'round') draft.d ??= t.d; else { draft.pts = []; for (const k of ['meet', 'along', 'of', 'pre', 'post', 'n', 'rise', 'flow', 'deep', 'smooth']) delete draft[k]; if (BENDS.includes(type)) draft.smooth = true; }
     mode = 'place'; sel = null; const at = focusLL();
     placeSheet(); centreOn(F.isInside(at, st) ? at : L.latLngBounds(ringOf()).getCenter(), Math.max(type === 'mark' ? 20 : 19, map.getZoom()));
     redraw();
@@ -183,16 +289,18 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
   const px = p => map.latLngToContainerPoint([p.lat, p.lon]).distanceTo(focusPx());
   const nearStart = () => draft?.pts?.length >= 3 && TYPES[draft.type].max !== 2 && px(draft.pts[0]) < 26;
   const nearCorner = () => { const c = st.map(p => ({ p, d: px(p) })).sort((a, b) => a.d - b.d)[0]; return c && c.d < 20 ? c.p : null; };
+  // The first point of a path: caught by the boundary when the cross is close to it
+  const nearLand = () => { if (!draft?.pts || draft.pts.length || !['path', 'road'].includes(draft.type)) return null; const m = F.onBoundary(focusLL(), st); return m.d / metresPerPx(focusLL().lat, map.getZoom()) < 26 ? m : null; };
   function hereLabel() {
     const b = $('pHere'); if (!b || !draft?.pts) return;
     const mark = draft.type === 'mark', join = nearStart(), c = !join && nearCorner();
-    b.textContent = join ? `Join to the first ${mark ? 'corner' : 'point'} and finish` : (mark ? 'Mark this corner' : 'Add this point') + (c ? ` at ${c.id}` : '');
+    b.textContent = join ? `Join to the first ${mark ? 'corner' : 'point'} and finish` : (mark ? 'Mark this corner' : 'Add this point') + (c ? ` at ${c.id}` : nearLand() ? ' on the boundary' : '');
     b.classList.toggle('ok', join); b.classList.toggle('primary', !join);
   }
   function here() {
     if (!draft.pts) return put(focusLL(), 'map');
     if (nearStart()) return commit(true);
-    const p = nearCorner() || focusLL(), q = draft.pts.at(-1);
+    const m = !nearCorner() && nearLand(), p = nearCorner() || (m ? F.gatePts({ a: m.a, at: m.at, w: 0 }, st)[0] : focusLL()), q = draft.pts.at(-1);
     if (q && G.inverse(p.lat, p.lon, q.lat, q.lon).s < .15) return toast('This is the same spot as the last point. Move the map first.');
     put(p, 'map');
   }
@@ -206,7 +314,7 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
       <div class="actions"><button class="btn primary big span" id="pHere">${mark ? 'Mark this corner' : line ? 'Add this point' : 'Place here'}</button>
         ${line && t.max !== 2 && n >= need ? `<button class="btn ${t.geom === 'line' ? '' : 'ok span'}" id="pEnd">${mark ? `Finish (${n} corners)` : `Finish (${n} points)`}</button>${t.geom === 'line' && n >= 3 ? '<button class="btn" id="pJoin">Join to first point</button>' : ''}` : ''}
         <button class="btn" id="pGps">${t.geom === 'rect' ? 'Use GPS at a corner' : 'Use GPS where I stand'}</button>
-        ${line ? `<button class="btn" id="pUndo" ${n ? '' : 'disabled'}>Undo point</button>` : '<button class="btn" id="pTape">Tape from 2 corners</button>'}</div>
+        ${line ? `<button class="btn" id="pUndo" ${n > (draft.host || draft.from ? 1 : 0) ? '' : 'disabled'}>Undo point</button>` : '<button class="btn" id="pTape">Tape from 2 corners</button>'}</div>
       ${t.geom === 'rect' ? '<p class="hint" style="margin:10px 0 0">For a small building, tape from two corners is much more exact than GPS.</p>' : ''}`;
     $('pCancel').onclick = async () => {
       if (line && n >= need) { const a = await modal('<h3>Keep what you have drawn?</h3>', [{ label: 'Throw away', value: 'no', cls: 'danger' }, { label: 'Keep it', value: 'yes', cls: 'primary' }]); if (a === 'yes') return commit(); }
@@ -232,7 +340,9 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     if (again) f.pts.pop();
     if (TYPES[f.type].geom === 'line' && (join || again) && f.pts.length > 2) f.closed = true;
   }
-  function commit(join = false) { stopRec(); const f = draft; if (f.pts) tidy(f, join); if (f.type === 'mark' && !F.fitRect(f.pts)) return toast('These corners lie on one line. Undo one and mark it again.', 4000); draft = null; s.features.push(f); persist(); select(f.id); }
+  function commit(join = false) { stopRec(); const f = draft; if (f.pts && !f.host) tidy(f, join);
+    if (f.host) { const h = find(f.host), more = f.pts.slice(1); if (h && more.length) { if (f.end === 'post') h.post = more; else h.pre = more.reverse(); F.settle(s.features, st); persist(); } return select(f.host); }
+    if (WAY(f) && !f.from && !f.closed) F.joinLand(f, st, .5); if (f.type === 'mark' && !F.fitRect(f.pts)) return toast('These corners lie on one line. Undo one and mark it again.', 4000); draft = null; s.features.push(f); persist(); select(f.id); }
 
   function startGps() {
     if (off) return;
@@ -329,7 +439,7 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
         s.features[s.features.indexOf(f)] = g; persist(); select(id);
       });
       $('cLater').onclick = () => fresh ? menu() : select(id);
-      if ($('cDel')) $('cDel').onclick = async () => { if (!await confirmBox('Delete this outline?', 'Its marked corners will be removed from the plan.', 'Delete', 'danger')) return; s.features = s.features.filter(x => x.id !== id); persist(); menu(); };
+      if ($('cDel')) $('cDel').onclick = async () => { if (!await confirmBox('Delete this outline?', 'Its marked corners will be removed from the plan.', 'Delete', 'danger')) return; s.features = s.features.filter(x => x.id !== id && x.of?.id !== id); persist(); menu(); };
     };
     paint(); sheet().scrollTop = 0; centreOn(spot); redraw();
   }
@@ -344,6 +454,10 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     if (o.set) info = row(o.set.inside ? 'To boundary' : 'Outside or on boundary', `${fmtLen(o.set.d)} (${esc(o.set.side)})`);
     if (f.src === 'gps') info += row('Placed by GPS', `±${f.acc} m`); else if (f.gaps) info += row('Measured to', f.gaps.map(g => `${esc(g.a)}–${esc(st[(st.findIndex(p => p.id === g.a) + 1) % st.length].id)}: ${fmtLen(g.d)}`).join(', ')); else if (f.tie) info += row('Taped from', `${esc(f.tie.a)} and ${esc(f.tie.b)}`);
     if (o.side) info += row('On side', `${esc(o.side)}, ${fmtLen(f.on.at)} from ${esc(f.on.a)}`) + row('Width', fmtLen(f.on.w)); else if (o.length) info += row(t.geom === 'poly' ? 'Around' : 'Length', fmtLen(o.length));
+    if (o.along) info += row('Beside', `${esc(o.along)}, ${{ out: 'outside', in: 'inside', on: 'on the line' }[f.along.where]}`);
+    if (o.meets) info += row('Meets the land', `${esc(o.meets)}, ${fmtLen(f.meet.at)} from ${esc(f.meet.a)}`);
+    if (f.src === 'walk') info += row('Walked with GPS', `±${f.acc} m`);
+    if (f.n) info += row('Steps', `${f.n}${o.drop ? `, ${fmtLen(o.drop)} high in all` : ''}`);
     if (f.from) info += row('Starts at', esc(find(f.from)?.name || 'the gate'));
     if (o.area) info += row('Size', `${G.fmtNum(o.area / G.FT ** 2, 0)} sq ft`);
     if (o.grade) info += row('Steepness', `${o.grade.toFixed(1)}%, 1 in ${(100 / o.grade).toFixed(1)}`);
@@ -353,15 +467,18 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
         <input type="range" id="eR" min="0" max="359" step="1" value="${Math.round(f.rot ?? 180)}" aria-label="Turn">
         <label class="inline">Line up with side<select id="eA"><option value="">Choose</option>${st.map((p, i) => `<option value="${i}">${esc(p.id)}–${esc(st[(i + 1) % st.length].id)}</option>`).join('')}</select></label>`
       : t.geom === 'round' ? `<label>${t.size || 'Width of the leaves (spread)'}${lenInputs('eW', F.dims(f).w)}</label>`
-      : t.w ? `<label>Width of the ${t.name.toLowerCase()}, if measured${lenInputs('eW', f.w)}</label>`
+      : t.w ? `<label>Width of the ${t.name.toLowerCase()}, if measured${lenInputs('eW', f.w)}</label>${f.type === 'steps' && !f.of ? `<div class="tie even"><label>How many steps<input id="eSn" type="number" inputmode="numeric" min="0" value="${f.n || ''}"></label><label>Height of one${lenInputs('eSr', f.rise)}</label></div>` : ''}
+        ${BENDS.includes(f.type) && !f.along && f.pts.length > 2 ? `<label class="check"><input type="checkbox" id="eSm" ${f.smooth ? 'checked' : ''}> Draw the bends smooth</label>` : ''}
+        ${WAY(f) ? '<button class="btn primary wide" id="eSteps">Add steps on this path</button>' : f.of && find(f.of.id) ? '<button class="btn primary wide" id="eSteps">Change place or number</button>' : ''}
+        ${f.along ? `<div class="btn-grid"><button class="btn primary span" id="eTr">Change corners, depth or flow</button>${['pre', 'post'].map(k => f[k]?.length ? `<button class="btn" data-less="${k}">Remove the part past ${esc(k === 'pre' ? f.along.a : f.along.b)}</button>` : `<button class="btn" data-on="${k}">It goes on past ${esc(k === 'pre' ? f.along.a : f.along.b)}</button>`).join('')}</div>` : f.type === 'trench' ? '<button class="btn wide" id="eFl">Turn the flow around</button>' : ''}`
       : f.type === 'gate' ? '<div class="btn-grid"><button class="btn primary" id="eGate">Change place or width</button><button class="btn" id="eWay">Add road or path to it</button></div>'
       : f.type === 'slope' ? `<label>Height drop from top to bottom, if measured${lenInputs('eF', f.fall)}</label>` : ''}
       <div class="warnbox" id="eWarn" hidden></div>
       <div class="facts">${info}</div>
-      <p class="hint">Drag ${f.type === 'gate' ? 'a round handle along the boundary' : f.pts ? 'the round handles' : 'it on the map'} to move it.</p>
+      <p class="hint">${f.along ? 'It stays beside the boundary, also when the corners are corrected.' : f.of ? 'The steps stay on their path.' : `Drag ${f.type === 'gate' ? 'a round handle along the boundary' : f.pts ? 'the round handles' : 'it on the map'} to move it.`}</p>
       ${f.pts ? '' : `<button class="btn wide" id="eGap" style="margin-bottom:8px">${f.gaps ? 'Change distance to compound wall' : 'Distance to compound wall (optional)'}</button>`}
       <div class="actions three">${f.pts ? '' : `<button class="btn" id="eTape">${f.tie ? 'Change tape' : 'Tape it'}</button>`}${f.tie ? '<button class="btn" id="eFlip">Other side</button>' : ''}${f.type === 'slope' ? '<button class="btn" id="eRev">Reverse</button>' : ''}
-        ${t.geom === 'line' && t.max !== 2 && f.pts.length > 2 ? `<button class="btn" id="eJoin">${f.closed ? 'Open the ends' : 'Join the ends'}</button>` : ''}${t.geom === 'line' && !f.closed ? '' : '<button class="btn" id="eAs">Change type</button>'}<button class="btn" id="eMore">Add another</button></div>`;
+        ${t.geom === 'line' && t.max !== 2 && f.pts.length > 2 && !f.along && !f.of && !f.meet && !f.from && !['steps', 'trench'].includes(f.type) ? `<button class="btn" id="eJoin">${f.closed ? 'Open the ends' : 'Join the ends'}</button>` : ''}${t.geom === 'line' && !f.closed ? '' : '<button class="btn" id="eAs">Change type</button>'}<button class="btn" id="eMore">Add another</button></div>`;
     const upd = fn => { fn(); persist(); select(id); };
     $('eOk').onclick = () => { document.activeElement?.blur(); menu(); };
     $('eN').onchange = e => { f.name = e.target.value.trim(); persist(); };
@@ -377,9 +494,14 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
       $('eA').onchange = e => { if (e.target.value === '') return; const i = +e.target.value, a = st[i], b = st[(i + 1) % st.length], br = G.inverse(a.lat, a.lon, b.lat, b.lon).az1;
         const cur = f.rot ?? 180, best = [0, 90, 180, 270].map(k => G.norm360(br + k)).sort((x, y) => Math.abs((x - cur + 540) % 360 - 180) - Math.abs((y - cur + 540) % 360 - 180))[0]; turn(best); persist(); facts(f); };
     } else if (t.geom === 'round') len('eW', v => { if (v > 0) { f.d = v; delete f.marked; } });
-    else if (t.w) len('eW', v => { if (v > 0) f.w = v; });
+    else if (t.w) { len('eW', v => { if (v > 0) f.w = v; else delete f.w; F.settle(s.features, st); }); len('eSr', v => { if (v > 0) f.rise = v; else delete f.rise; }); if ($('eSn')) $('eSn').onchange = e => { const v = Math.round(+e.target.value); upd(() => { if (v > 0) f.n = v; else delete f.n; }); }; }
     else if (f.type === 'slope') len('eF', v => { f.fall = v; });
     if ($('eGate')) $('eGate').onclick = async () => { const g = await gateDialog(f.on, f.name); if (g) { f.on = g.on; if (g.name) f.name = g.name; else delete f.name; F.settle(s.features, st); upd(() => {}); centreOn(F.middle(f.pts)); } };
+    if ($('eSm')) $('eSm').onchange = e => upd(() => { if (e.target.checked) f.smooth = true; else delete f.smooth; F.settle(s.features, st); });
+    if ($('eSteps')) $('eSteps').onclick = async () => { const host = f.of ? find(f.of.id) : f, q = await stepsDialog(host, null, 0, f.of ? f : undefined); if (!q) return; if (f.of) s.features[s.features.indexOf(f)] = q; else s.features.push(q); F.settle(s.features, st); persist(); select(q.id); };
+    if ($('eTr')) $('eTr').onclick = () => trench(f);
+    if ($('eFl')) $('eFl').onclick = () => upd(() => f.pts.reverse());
+    sheet().querySelectorAll('[data-on]').forEach(b => b.onclick = () => runOn(f, b.dataset.on)); sheet().querySelectorAll('[data-less]').forEach(b => b.onclick = () => upd(() => { delete f[b.dataset.less]; F.settle(s.features, st); }));
     if ($('eWay')) $('eWay').onclick = () => wayIn(f);
     if ($('eGap')) $('eGap').onclick = async () => { const r = await gapDialog(f); if (r) { delete f.acc; delete f.tie; upd(() => Object.assign(f, r)); centreOn(F.centre(f, st)); } };
     if ($('eTape')) $('eTape').onclick = async () => { const r = await tapeDialog(f); if (r) { delete f.acc; delete f.gaps; upd(() => Object.assign(f, r)); centreOn(F.centre(f, st)); } };
@@ -387,8 +509,8 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     if ($('eRev')) $('eRev').onclick = () => upd(() => f.pts.reverse());
     if ($('eJoin')) $('eJoin').onclick = () => upd(() => { if (f.closed) delete f.closed; else tidy(f, true); });
     if ($('eAs')) $('eAs').onclick = () => choose(id);
-    $('eMore').onclick = () => { if (f.type === 'gate') return addGate(); const { w, l, rot, d, shape } = f; start(f.type, JSON.parse(JSON.stringify({ w, l, rot, d, shape }))); };
-    $('eDel').onclick = async () => { if (!await confirmBox('Delete this object?', `${esc(f.name || t.name)} will be removed from the plan.`, 'Delete', 'danger')) return; s.features = s.features.filter(x => x.id !== id); F.settle(s.features, st); persist(); menu(); };
+    $('eMore').onclick = () => { if (f.type === 'gate') return addGate(); if (f.type === 'trench') return trench(); if (WAY(f)) return addWay(f.type); const { w, l, rot, d, shape } = f; start(f.type, JSON.parse(JSON.stringify({ w, l, rot, d, shape }))); };
+    $('eDel').onclick = async () => { if (!await confirmBox('Delete this object?', `${esc(f.name || t.name)}${s.features.some(x => x.of?.id === id) ? ' and the steps on it' : ''} will be removed from the plan.`, 'Delete', 'danger')) return; s.features = s.features.filter(x => x.id !== id && x.of?.id !== id); F.settle(s.features, st); persist(); menu(); };
     sheet().scrollTop = 0; centreOn(spot); redraw();
   }
   function facts(f) {          // refresh the figures without rebuilding the inputs being typed in
@@ -399,7 +521,7 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
   }
 
   return {
-    open(survey, done) {
+    open(survey, done, todo) {
       s = survey; s.features = s.features || []; st = stationsOf(s); F.settle(s.features, st); onDone = done; recent = [];
       if (!map) {
         map = makeMap('mapObjects', { zoomControl: false }); L.control.zoom({ position: 'topleft' }).addTo(map);
@@ -415,9 +537,11 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
         $('objLocate').onclick = () => { startGps(); const f = recent.at(-1); if (f) centreOn(f, Math.max(19, map.getZoom())); else toast('Finding your position…'); };
       }
       map.setView(ringOf()[0], 18, { animate: false }); map.invalidateSize({ animate: false }); menu(); fit(); redraw();
+      ({ way: () => addWay(), trench: () => trench(), next: neighbours })[todo]?.();
     },
-    close() { stopRec();
-      if (mode === 'place' && draft?.pts?.length >= (TYPES[draft.type].geom === 'line' ? 2 : 3) && (draft.type !== 'mark' || F.fitRect(draft.pts))) { tidy(draft, false); s.features.push(draft); persist(); }   // leaving the page keeps the drawing
+    close() { stopRec(); if (trk) { if (trk.fixes.length > 4) { trk.steps.forEach(x => { x.j ??= trk.fixes.length - 1; }); const f = saveWalk(); if (f) flights.forEach(x => s.features.push({ id: uid(), type: 'steps', src: 'walk', of: { id: f.id, at: x.at, len: x.len }, pts: [f.pts[0], f.pts[1]] })); flights = []; F.settle(s.features, st); persist(); } else endWalk(); }
+      if (mode === 'place' && draft?.host) { if (draft.pts.length > 1) commit(); }
+      else if (mode === 'place' && draft?.pts?.length >= (TYPES[draft.type].geom === 'line' ? 2 : 3) && (draft.type !== 'mark' || F.fitRect(draft.pts))) { tidy(draft, false); s.features.push(draft); persist(); }   // leaving the page keeps the drawing
       draft = null; off?.(); off = null; me?.remove(); me = null; GPS.stopGPS(); mode = 'menu'; },
   };
 }

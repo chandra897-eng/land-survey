@@ -118,6 +118,30 @@ Open a building in **Add to the plan** and tap **Distance to compound wall**. Tw
 Choose **Grass, lawn** and the app asks whether to cover the **full boundary** or **only a part**. Full boundary grass stays under
 the buildings, pools and trees. The app warns you when two buildings overlap.
 
+### Whose land is next to yours
+
+When the boundary is finished the app asks, side by side, what lies next to the land. A small drawing shows which side is meant. Enter
+the owner's name and the plot or survey number, or choose road, stream, government land or forest. If one neighbour covers several
+sides, choose the corner it goes up to. The names are written on the plan beside each side, and in the PDF as **Adjoining land** and
+**Bounded by** (north, south, east, west). Tap a side under **Around the land** to change it.
+
+### Pathway to the land, with steps
+
+**Around the land → Add pathway.** The easiest way is to **walk it**: stand where the path meets the land, tap **Start walking**, and
+walk to the house or road. Walking it the other way works too. At a staircase tap **Steps start here** and **Steps end here**; the app
+then asks how many steps there are and whether they go down or up. The end near the land is joined to the boundary. You can also mark
+the path on the picture and add steps by tape. If the path or trench runs off the main plan, the PDF gets a **Land and access plan**
+that shows all of it.
+
+Under thick trees GPS can be out by several metres. Drag the round handles to correct a bend.
+
+### Water trench
+
+**Around the land → Add water trench.** Choose the two corners it runs between, for example A to D, which way round, its width and
+depth, whether it is outside, inside or on the line, and the way the water flows. If it runs on past a corner, tap **It goes on past D**
+and mark the rest. A trench beside the boundary moves with it when corners are corrected. One that is away from the boundary can be
+drawn or walked.
+
 ### Gate and the way in
 
 In **Add to the plan** tap **Add a gate**: choose the side, measure from its first corner to the nearest gate pillar, and enter the
