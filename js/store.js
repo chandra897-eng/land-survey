@@ -65,7 +65,7 @@ function cleanSurvey(s) {
   if (s.ground !== 'grass') delete s.ground;
   s.fence = cleanFence(s.fence, s.stations.length); if (!s.fence) delete s.fence;
   s.features = (Array.isArray(s.features) ? s.features : []).filter(f => f && /^\w{1,40}$/.test(f.id) && (Array.isArray(f.pts) ? f.pts.length > 1 && f.pts.every(pt) : pt(f)))
-    .map(f => { for (const k of ['w', 'l', 'd', 'rot', 'acc', 'fall']) if (k in f && !num(f[k])) delete f[k]; if (f.shape && !(Array.isArray(f.shape) && f.shape.length > 2 && f.shape.every(p => Array.isArray(p) && num(p[0]) && num(p[1])))) delete f.shape; return f; });
+    .map(f => { for (const k of ['w', 'l', 'd', 'rot', 'acc', 'fall']) if (k in f && !num(f[k])) delete f[k]; if (f.shape && !(Array.isArray(f.shape) && f.shape.length > 2 && f.shape.every(p => Array.isArray(p) && num(p[0]) && num(p[1])))) delete f.shape; if (f.closed !== true) delete f.closed; return f; });
   return s;
 }
 // Reads a file and sorts its surveys into new ones, newer versions of ones already here, and ones to leave alone.

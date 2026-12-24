@@ -44,6 +44,8 @@ export function footprint(f, stations) {
   if (f.shape) return f.shape.map(([u, v]) => G.offsetLatLon(c.lat, c.lon, v * l * d.f.x + u * w * d.right.x, v * l * d.f.y + u * w * d.right.y));
   return [[1, -1], [1, 1], [-1, 1], [-1, -1]].map(([a, b]) => G.offsetLatLon(c.lat, c.lon, a * d.f.x * l / 2 + b * d.right.x * w / 2, a * d.f.y * l / 2 + b * d.right.y * w / 2));
 }
+// Points of a line as drawn: a joined line ends where it began.
+export const linePts = f => f.closed ? [...f.pts, f.pts[0]] : f.pts;
 export const lineLength = pts => pts.slice(1).reduce((a, p, i) => a + G.inverse(pts[i].lat, pts[i].lon, p.lat, p.lon).s, 0);
 
 const inside = (p, xy) => { let c = false; for (let i = 0, j = xy.length - 1; i < xy.length; j = i++) if ((xy[i].y > p.y) !== (xy[j].y > p.y) && p.x < (xy[j].x - xy[i].x) * (p.y - xy[i].y) / (xy[j].y - xy[i].y) + xy[i].x) c = !c; return c; };
@@ -130,7 +132,7 @@ export function describe(survey) {
   return (survey.features || []).filter(f => TYPES[f.type]).map(f => {
     const t = typeOf(f), o = { f, t, name: f.name || t.name, building: isBuilding(f) };
     if (t.geom === 'line' || t.geom === 'poly') {
-      o.pts = f.pts; o.length = lineLength(t.geom === 'poly' ? [...f.pts, f.pts[0]] : f.pts);
+      o.pts = t.geom === 'line' ? linePts(f) : f.pts; o.length = lineLength(t.geom === 'poly' ? [...f.pts, f.pts[0]] : o.pts);
       if (t.geom === 'poly') o.area = polyArea(f.pts);
       if (f.type === 'slope' && f.fall > 0) o.grade = f.fall / o.length * 100;
     } else {

@@ -88,6 +88,10 @@ Open the finished survey → **Add to the plan**. Choose a house, temple, washro
 - Then enter the size, the way the front faces, and a name. For a slope, enter the height drop to get the gradient.
 - Objects appear on the plan (with an enlarged second sheet when it helps), in a numbered schedule, and in all exports.
 
+To delete something, tap it on the map and tap the **bin**. When you draw a wall, fence, path or outline and the cross comes back near
+the first point, the button changes to **Join to the first point and finish**. In the boundary survey, when you are back near corner A
+the app offers **Finish: join** the last corner to A, so A is never marked twice.
+
 ### Grass
 
 Choose **Grass, lawn** and the app asks whether to cover the **full boundary** or **only a part**. Full boundary grass stays under

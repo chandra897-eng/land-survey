@@ -12,7 +12,7 @@ import * as A from './adjust.js';
 import { createObjectsUI, drawFeatures } from './objects-ui.js';
 import { iconSVG, typeOf } from './symbols.js';
 
-const APP_VERSION = '1.5.0';
+const APP_VERSION = '1.5.1';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let cfg = S.settings();
@@ -530,6 +530,21 @@ function updateGuide() {
   if (s.method === 'walk') return walkGuide({ f, good, usable, acceptWeak, accTxt, sim, simNote, pauseBtn });
 
   if (ph === 'ready') {
+    // Back near the first corner: offer to join the last corner to it, so A is not marked twice.
+    const dA = st.length >= 3 && usable && !sim?.moving ? G.quickDist(st[0], f) : 1e9, lim = Math.max(5, Math.min(12, f?.acc || 5));
+    run.nearA = dA < (run.nearA ? lim * 1.5 : lim);
+    if (run.nearA) {
+      const z = st[st.length - 1].id, a = st[0].id;
+      guide('All corners done?', `You are back near corner ${a}`,
+        `Finish joins <b>${z}</b> to <b>${a}</b> with a straight side. Don't mark ${a} again. You are <b>${dA.toFixed(1)} m</b> from ${a}.<br>Is there one more corner here, before ${a}? Then record ${nextId}.` + offTxt);
+      return setActions([
+        { id: 'join', label: `Finish: join ${z} to ${a}`, cls: 'ok big span', on: () => { run.pendingOffset = null; finishSurvey(); } },
+        { id: 'rec', label: `Record corner ${nextId}`, on: () => { if (!good) acceptWeak(); startRecording('station'); } },
+        { id: 'now', label: `Mark ${nextId} now`, on: () => markNow() },
+        { id: 'chk', label: `Check ${a} again`, on: () => { run.phase = 'closure-prompt'; run.pendingOffset = null; updateGuide(); } },
+        { id: 'off', label: run.pendingOffset ? `Offset ${R.fmtDist(run.pendingOffset.dist, cfg.distUnit)} ✓` : 'Not on corner?', on: () => openOffset() },
+        tapeAction(st.length - 2), { id: 'undo', label: `Undo ${z}`, on: undoStation }, pauseBtn]);
+    }
     if (!st.length) guide('Corner A', 'Stand exactly on the first corner',
       `Choose any corner of the boundary (a boundary stone or peg is ideal). Hold the phone directly above the mark and keep still, then tap <b>Record corner A</b>. Accuracy: <b>${accTxt}</b>.` +
       `<br>Can't stand on the corner (wall, tree, water)? Tap <b>Not on corner?</b>. Blue dot right on your spot? <b>Mark now</b> records instantly.` + offTxt + simNote('Simulated GPS is at corner A.'));
@@ -564,7 +579,7 @@ function updateGuide() {
     return setActions([
       { id: 'close', label: `Record ${st[0].id} again`, cls: 'primary big span', disabled: !usable, on: () => { if (!good) acceptWeak(); startRecording('closure'); } },
       tapeAction(st.length - 1),
-      { id: 'skip', label: 'Skip check', on: () => finishSurvey() },
+      { id: 'skip', label: `Finish: join ${st[st.length - 1].id} to ${st[0].id}`, cls: 'ok', on: () => finishSurvey() },
       { id: 'more', label: 'Add more corners', on: () => { run.phase = 'ready'; sim?.walkTo(st.length); updateGuide(); } },
     ]);
   }
@@ -642,7 +657,7 @@ function startRecording(kind) {
 }
 
 // Instant capture: average of the last few seconds of fixes (the blue dot is on the spot right now).
-function markNow() {
+async function markNow() {
   const s = run.survey, now = Date.now();
   const lim = Math.max(run.accLimit, 25);
   let pts = run.recent.filter(f => now - f.t <= 5000 && f.acc <= lim);
@@ -650,6 +665,9 @@ function markNow() {
   const res = GPS.averageSamples(pts);
   res.samples = pts.map(p => [+p.lat.toFixed(8), +p.lon.toFixed(8), p.acc, p.t]);
   res.instant = true;
+  const last = s.stations.at(-1), gap = last && !run.pendingOffset ? G.inverse(last.lat, last.lon, res.lat, res.lon).s : 99;
+  if (gap < 1 && !await confirmBox(`Mark ${last.id} twice?`, `You are only ${R.fmtDist(gap, cfg.distUnit)} from corner ${last.id}. Mark another corner here?`, 'Mark it')) return;
+  if (!run || run.survey !== s) return;
   const id = stationLabel(s.stations.length);
   addStation({ id, ...res });
   if (navigator.vibrate) navigator.vibrate(60);

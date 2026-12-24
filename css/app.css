@@ -23,10 +23,10 @@ input, textarea, select { font: inherit; font-size: 16px; }
 .gps-pill.warn .dot { background: #ffb020; }
 .gps-pill.bad .dot { background: #ff5a5a; }
 
-main { padding-top: calc(var(--safe-t) + 52px); height: 100%; }
+main { padding-top: calc(var(--safe-t) + 62px); height: 100%; }
 .view { display: none; min-height: 100%; }
 .view.on { display: block; }
-.view.full.on { position: fixed; inset: calc(var(--safe-t) + 52px) 0 0 0; }
+.view.full.on { position: fixed; inset: calc(var(--safe-t) + 62px) 0 0 0; min-height: 0; }   /* 100% here pushed the bottom buttons off the screen */
 .pad { padding: 16px 16px calc(var(--safe-b) + 28px); max-width: 720px; margin: 0 auto; }
 .map { position: absolute; inset: 0; background: #d9dee5; }
 .result-map { position: relative; height: 42vh; min-height: 260px; }
@@ -192,10 +192,15 @@ label input, label textarea, label select, .sheet input, .pad select { border-ra
 table.mini { border-radius: 16px; border-collapse: separate; border-spacing: 0; } table.mini th { text-transform: none; letter-spacing: 0; font-size: 12.5px; background: #e9eeed; }
 .toast { border-radius: 16px; background: var(--navy); }
 .toast:not(.on) { visibility: hidden; }
+/* On map screens the bottom belongs to the buttons: messages and the map credit go to the top. */
+.map { isolation: isolate; }
+.view.full .leaflet-bottom.leaflet-right { bottom: auto; top: 0; left: 60px; right: 66px; } .view.full .leaflet-control-attribution { float: none; margin: 0 auto !important; width: fit-content; font-size: 10px; }
+body:has(.view.full.on) .toast { bottom: auto; top: calc(var(--safe-t) + 76px); }
 body.dropping::after { content: 'Drop the survey file here'; position: fixed; inset: 12px; z-index: 4000; border: 3px dashed #2fbf8a; border-radius: 24px; background: rgba(15,31,46,.82); color: #fff; font-size: 24px; font-weight: 700; display: grid; place-items: center; }
 
 /* Objects on the plan */
-#v-objects .sheet { max-height: 56%; }
+#v-objects .sheet { max-height: 58%; }
+.trash { display: grid; place-items: center; width: 44px; padding: 0; min-height: 40px; } .trash svg { width: 21px; height: 21px; }
 .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; } .sheet-head .btn { flex: 0 0 auto; }
 .sheet-head .step-t { font-size: 20px; font-weight: 700; line-height: 1.2; }
 .obj-title { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; } .obj-title .sym { flex: 0 0 auto; } .sheet .obj-title input { margin: 0; font-weight: 600; min-width: 0; }
@@ -228,13 +233,13 @@ label.inline { display: flex; align-items: center; gap: 10px; } label.inline sel
   #v-objects .sheet, #v-survey .sheet, #v-offline .sheet { left: auto; right: 16px; top: 16px; bottom: auto; width: 400px; max-height: calc(100% - 32px); border-radius: 24px; }
   #v-objects .fab, #v-survey .fab { right: 432px; }
   #v-result.on { display: grid; grid-template-columns: minmax(0, 1fr) 520px; }
-  .result-map { position: sticky; top: calc(var(--safe-t) + 52px); height: calc(100vh - 52px - var(--safe-t)); }
+  .result-map { position: sticky; top: calc(var(--safe-t) + 62px); height: calc(100vh - 62px - var(--safe-t)); }
   #v-result .pad { width: 100%; } .area-hero { margin-top: 0; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 
 /* ---------- Report ---------- */
-.report-bar { position: sticky; top: calc(var(--safe-t) + 52px); z-index: 50; background: #fff; border-bottom: 1px solid var(--line); padding: 10px 12px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.report-bar { position: sticky; top: calc(var(--safe-t) + 62px); z-index: 50; background: #fff; border-bottom: 1px solid var(--line); padding: 10px 12px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .report-bar .hint { margin: 0; }
 .report { padding: 14px 10px 40px; display: grid; gap: 14px; justify-items: center; background: #e6e9ee; }
 .offstage { position: absolute; left: -10000px; top: 0; width: 210mm; background: #fff; }
@@ -267,7 +272,7 @@ ol.notes { font-size: 9px; line-height: 1.45; padding-left: 16px; margin: 4px 0;
 
 
 /* ---------- Fence and wall ---------- */
-.fence-main { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; background: var(--navy); color: #fff; border-radius: 20px; padding: 16px; margin: 12px 0; position: sticky; top: calc(var(--safe-t) + 60px); z-index: 20; }
+.fence-main { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; background: var(--navy); color: #fff; border-radius: 20px; padding: 16px; margin: 12px 0; position: sticky; top: calc(var(--safe-t) + 70px); z-index: 20; }
 .fence-main span { display: block; font-size: 13px; color: #8fdcc0; font-weight: 600; } .fence-main b { font-size: 20px; font-variant-numeric: tabular-nums; }
 .fence-list td { vertical-align: top; } .fence-list small { display: block; color: var(--muted); font-size: 12.5px; line-height: 1.35; margin-top: 2px; } .fence-list .r { white-space: nowrap; }
 .stepper { display: grid; grid-template-columns: 46px 1fr 46px; align-items: center; text-align: center; background: #edf1f0; border-radius: 12px; margin-top: 5px; } .stepper button { border: 0; background: none; height: 46px; font-size: 24px; color: var(--navy2); } .stepper b { font-size: 18px; color: var(--ink); }

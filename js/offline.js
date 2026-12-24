@@ -34,19 +34,22 @@ export function tileUrls(bbox, maxZoom = 19) {
   return urls;
 }
 
+// Number of tiles tileUrls() would list, worked out without listing them: a whole-world view has billions.
+export function countTiles(bbox, maxZoom = 19) {
+  const n = (z0, z1) => { let t = 0; for (let z = z0; z <= z1; z++) t += Math.max(0, lon2x(bbox.east, z) - lon2x(bbox.west, z) + 1) * Math.max(0, lat2y(bbox.south, z) - lat2y(bbox.north, z) + 1); return t; };
+  const img = n(MIN_ZOOM, maxZoom), lbl = 2 * n(MIN_ZOOM, Math.min(18, maxZoom)), dem = n(DEM_ZOOMS[0], DEM_ZOOMS[1]);
+  return { img, lbl, dem, all: img + lbl + dem };
+}
+
 // Highest detail level (zoom) that keeps the download within the limit; bigger areas get slightly less detail.
 export function bestZoom(bbox) {
-  for (let z = 19; z >= 16; z--) if (tileUrls(bbox, z).length <= MAX_TILES) return z;
+  for (let z = 19; z >= 16; z--) if (countTiles(bbox, z).all <= MAX_TILES) return z;
   return null;
 }
 
 export function estimate(bbox) {
-  const z = bestZoom(bbox);
-  const urls = tileUrls(bbox, z || 16);
-  const dem = urls.filter(u => u.includes('terrarium')).length;
-  const lbl = urls.filter(u => u.includes('Reference')).length;
-  const img = urls.length - dem - lbl;
-  return { count: urls.length, zoom: z, mb: (img * 22 + lbl * 6 + dem * 75) / 1024, tooBig: !z };
+  const z = bestZoom(bbox), { img, lbl, dem, all } = countTiles(bbox, z || 16);
+  return { count: all, zoom: z, mb: (img * 22 + lbl * 6 + dem * 75) / 1024, tooBig: !z };
 }
 
 export async function downloadArea(name, bbox, onProgress, signal) {
