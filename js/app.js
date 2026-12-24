@@ -16,7 +16,7 @@ import * as A from './adjust.js';
 import { createObjectsUI, drawFeatures } from './objects-ui.js';
 import { iconSVG, typeOf, lookOf } from './symbols.js';
 
-const APP_VERSION = '1.15.0';
+const APP_VERSION = '1.16.0';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let cfg = S.settings();
@@ -1329,8 +1329,8 @@ function renderResult(id, keepView = false) {
         <div>Avg. slope<b>${st.slopeMean.toFixed(1)}%</b></div><div>Max slope<b>${st.slopeMax.toFixed(1)}%</b></div><div>Contours<b>${st.interval} m</b></div>
       </div>
       ${box3D()}
-      <button class="btn wide" id="rBund">${iconSVG('bund', 30)} Mark a raised field edge</button>
-      <p class="hint">Edges of 1 or 2 feet between the fields are too low for GPS and satellite heights. Mark them once and they stand up in the 3D view.</p>`;
+      <button class="btn wide" id="rBund">${iconSVG('bund', 30)} Mark a raised edge or slope</button>
+      <p class="hint">Drops and edges of a few feet are too low for GPS and satellite heights. Mark them once and they stand up in the 3D view. The height may change along the line, for example from 3 feet to 0.</p>`;
     $('rBund').onclick = () => { if (!readForm()) return; S.saveSurvey(s); dragMode = false; objTodo = 'bund'; show('objects', { data: s.id }); };
     show3D(sc, t).catch(() => { const v = T.render3D($('cv3d'), t, sc.stations, { ex: 3 }); $('b3Wait').hidden = true; $('b3Note').textContent = 'Drag to turn it.'; $('terrainBox').querySelectorAll('[data-ex]').forEach(b => b.onclick = () => v.setExaggeration(+b.dataset.ex)); });
   }).catch(() => {
@@ -1351,7 +1351,7 @@ async function show3D(sc, t, parts) {
   block?.free(); block = createBlock(cv, B); $('b3Wait').hidden = true;
   const own = parts?.some(p => p.level != null), bs = box.parentElement.querySelectorAll('[data-ex]');
   const note = () => { const ex = block.state.ex, e = edgeScale(B, ex) * ex; bs.forEach(b => b.classList.toggle('primary', +b.dataset.ex === ex));
-    $('b3Note').innerHTML = `Drag to turn, pinch to zoom, move it with two fingers. Heights are drawn ${ex > 1 ? `<b>${ex} times</b> larger` : 'true to scale'}${B.low < Infinity ? `, and the field edges <b>${e} times</b>, so that ${feetHigh(B.low)} can be seen` : ''}. ${B.hasPhoto ? '' : 'The satellite picture could not be loaded. '}${own ? 'The blocks stand at the heights entered. ' : ''}${t.grid.flat ? `Ground heights could not be loaded, so the ${own ? 'surroundings are' : 'land is'} drawn flat.` : `The ${own ? 'ground around them' : 'ground'} comes from a public elevation model (about ${t.grid.sourceRes.toFixed(0)} m grid), not from levels measured on the site.`}`; };
+    $('b3Note').innerHTML = `Drag to turn, pinch to zoom, move it with two fingers. Heights are drawn ${ex > 1 ? `<b>${ex} times</b> larger` : 'true to scale'}${B.low < Infinity ? `, and the edges you marked <b>${e} times</b>, so that ${feetHigh(B.low)} can be seen` : ''}. ${B.hasPhoto ? '' : 'The satellite picture could not be loaded. '}${own ? 'The blocks stand at the heights entered. ' : ''}${t.grid.flat ? `Ground heights could not be loaded, so the ${own ? 'surroundings are' : 'land is'} drawn flat.` : `The ${own ? 'ground around them' : 'ground'} comes from a public elevation model (about ${t.grid.sourceRes.toFixed(0)} m grid), not from levels measured on the site.`}`; };
   bs.forEach(b => b.onclick = () => { block.scale(+b.dataset.ex); note(); }); note();
   $('b3Full').onclick = () => { const on = box.classList.toggle('full'); $('b3Full').textContent = on ? 'Close' : 'Full screen'; document.body.style.overflow = on ? 'hidden' : ''; block.draw(); };
 }

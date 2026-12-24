@@ -102,6 +102,16 @@ export function spline(pts, n = 8) {
   for (let i = 0; i < e; i++) for (let j = 0; j < n; j++) { const u = j / n, u2 = u * u, u3 = u2 * u, z = [0, 1].map(k => (2 * u3 - 3 * u2 + 1) * q[i][k] + (u3 - 2 * u2 + u) * d[i] * t[i][k] + (3 * u2 - 2 * u3) * q[i + 1][k] + (u3 - u2) * d[i] * t[i + 1][k]); out.push({ lat: z[1], lon: z[0] / c }); }
   return [...out, { lat: pts[e].lat, lon: pts[e].lon }];
 }
+// Height of a raised edge or bank along its line: the same everywhere, or its own at each point marked (at even distances on a long walked line)
+export const heightSpots = f => f.pts.length <= 10 ? f.pts.length : 5;
+export function heights(f) {
+  if (!f.hs) { const h = f.rise > 0 ? f.rise : G.FT; return { at: [0, 1], h: [h, h], max: h, same: true }; }
+  const n = f.hs.length, h = [...f.hs]; let at = h.map((_, i) => i / (n - 1));
+  if (n === f.pts.length && n <= 10) { const p = linePts(f), run = [0]; p.forEach((q, i) => { if (i) run.push(run[i - 1] + G.quickDist(p[i - 1], q)); }); const k = p.length > n + 1 ? (p.length - 1) / (n - 1) : 1; at = h.map((_, i) => run[Math.round(i * k)] / (run.at(-1) || 1)); }
+  if (f.closed) { at.push(1); h.push(h[0]); }
+  return { at, h, max: Math.max(...h), same: h.every(v => Math.abs(v - h[0]) < .002) };
+}
+export function heightAt(q, t) { let i = 1; while (i < q.at.length - 1 && q.at[i] < t) i++; const a = q.at[i - 1], u = Math.max(0, Math.min(1, (t - a) / ((q.at[i] - a) || 1))); return q.h[i - 1] + (q.h[i] - q.h[i - 1]) * u; }
 // The part of a line between two distances from its start
 export function cut(pts, a, b) {
   const out = []; let run = 0; const mix = (p, q, t) => ({ lat: p.lat + (q.lat - p.lat) * t, lon: p.lon + (q.lon - p.lon) * t });
@@ -325,7 +335,7 @@ export function describe(survey) {
       if (t.w) o.wide = f.w || t.w;
       if (f.along) o.along = f.along.rev ? `${f.along.b}–${f.along.a}` : `${f.along.a}–${f.along.b}`;
       if (f.meet) { const k = survey.stations.findIndex(s => s.id === f.meet.a); if (k >= 0) o.meets = `${f.meet.a}–${survey.stations[(k + 1) % survey.stations.length].id}`; }
-      if (f.type === 'bund') o.high = f.rise > 0 ? f.rise : .3048;
+      if (f.type === 'bund') { o.heights = heights(f); o.high = o.heights.max; }
       if (f.type === 'steps' && f.n > 0 && f.rise > 0) o.drop = f.n * f.rise;
       if (f.type === 'slope' && f.fall > 0) o.grade = f.fall / o.length * 100;
     } else {

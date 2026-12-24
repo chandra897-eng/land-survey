@@ -47,7 +47,7 @@ export const TYPES = {
   crop:    { cat: 'tree', geom: 'rect', name: 'Vegetable bed', w: 6.096, l: 6.096 },
   gate:    { cat: 'land', geom: 'line', name: 'Gate', color: '#1f2a36', max: 2 },
   slope:   { cat: 'land', geom: 'line', name: 'Slope', color: '#b3541e', max: 2 },
-  bund:    { cat: 'land', geom: 'line', name: 'Raised field edge', color: '#7a4f22', w: 0.6096 },
+  bund:    { cat: 'land', geom: 'line', name: 'Raised edge or bank', color: '#7a4f22', w: 0.6096 },
   road:    { cat: 'land', geom: 'line', name: 'Road', color: '#59636e', w: 3.6576 },
   path:    { cat: 'land', geom: 'line', name: 'Footpath', color: '#a58f6f', w: 1.2192 },
   steps:   { cat: 'land', geom: 'line', name: 'Steps', color: '#59626b', w: 1.2192 },

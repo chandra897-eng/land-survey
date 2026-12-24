@@ -1,7 +1,7 @@
 // The land as a solid block: satellite photo on the ground, cut earth at the sides, buildings, trees, and raised field edges.
 // Ground heights come from the elevation model; field edges are far too small for it and are added from what was marked and taped.
 import * as G from './geo.js';
-import { describe } from './features.js';
+import { describe, heightAt } from './features.js';
 import { highOf, lookOf } from './symbols.js';
 import { nextTo, nextName, sideLine, facing } from './beside.js';
 import { IMAGERY_URL, fetchTile } from './offline.js';
@@ -79,14 +79,14 @@ export async function buildBlock(survey, terrain, parts) {
   // Raised edges: a rounded ridge, or a step whose level runs out softly into the fields on both sides
   const edge = new Float32Array(nx * ny); let low = Infinity;
   objs.filter(o => o.f.type === 'bund').forEach(o => {
-    const q = o.pts.map(at), hi = highOf(o.f), H = o.high, half = (o.wide || .6) / 2, sh = Math.max(half * .8, cell * 1.3), core = Math.max(half, cell * .7), far = hi ? 10 : core + sh; low = Math.min(low, H);
+    const q = o.pts.map(at), hi = highOf(o.f), half = (o.wide || .6) / 2, sh = Math.max(half * (hi ? 1 : .8), cell * 1.3), core = Math.max(half, cell * .7), far = hi ? Math.max(10, sh * 2.5) : core + sh, run = [0]; q.forEach((p, i) => { if (i) run.push(run[i - 1] + Math.hypot(p[0] - q[i - 1][0], p[1] - q[i - 1][1])); }); low = Math.min(low, o.high);
     const D = new Map();
     for (let k = 1; k < q.length; k++) { const [ax, ay] = q[k - 1], dx = q[k][0] - ax, dy = q[k][1] - ay, L2 = dx * dx + dy * dy; if (!L2) continue; const L = Math.sqrt(L2);
       const i0 = Math.max(0, Math.floor((Math.min(ax, q[k][0]) - far - x0) / cell)), i1 = Math.min(nx - 1, Math.ceil((Math.max(ax, q[k][0]) + far - x0) / cell)), j0 = Math.max(0, Math.floor((y1 - Math.max(ay, q[k][1]) - far) / cell)), j1 = Math.min(ny - 1, Math.ceil((y1 - Math.min(ay, q[k][1]) + far) / cell));
       for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const px = x0 + i * cell - ax, py = y1 - j * cell - ay, u = (px * dx + py * dy) / L2, t = Math.max(0, Math.min(1, u)), d = Math.hypot(px - dx * t, py - dy * t), id = j * nx + i, was = D.get(id);
-        if (d <= far && (!was || d < was[0])) D.set(id, [d, (dx * py - dy * px) / L]); }
+        if (d <= far && (!was || d < was[0])) D.set(id, [d, (dx * py - dy * px) / L, (run[k - 1] + t * L) / run.at(-1)]); }
     }
-    D.forEach(([d, side], id) => {
+    D.forEach(([d, side, along], id) => { const H = heightAt(o.heights, along);
       if (!hi) { edge[id] = Math.max(edge[id], H * (1 - smooth((d - core) / sh))); return; }
       const across = d > 1e-6 ? Math.min(1, Math.abs(side) / d) : 1, s = Math.max(-1, Math.min(1, side * hi / sh));           // beyond its ends a step fades away
       edge[id] += H / 2 * s * across * (1 - smooth(d / far));
@@ -112,6 +112,9 @@ export async function buildBlock(survey, terrain, parts) {
   objs.filter(o => o.t.geom === 'line').forEach(o => { const q = o.pts.map(at), t = o.f.type, m = lw(o.wide || .4); c.lineCap = 'round';
     if (t === 'path') { line(q, '#8a6d45', m * 1.3); line(q, '#ead7ae', m); } else if (t === 'road') { line(q, '#555d66', m); line(q, '#fff', m * .07, [m * .5, m * .4]); }
     else if (t === 'trench' || t === 'stream') { line(q, '#6b4d2c', m * 1.6); line(q, '#46b0ee', m); } else if (t === 'steps') { line(q, '#e4e7ea', m * 1.2); c.lineCap = 'butt'; line(q, '#59626b', m * 1.2, [span * .0018, span * .0035]); }
+    else if (t === 'bund' && !o.heights.same) {                  // the earth colour fades with the height
+      const run = [0]; q.forEach((p, i) => { if (i) run.push(run[i - 1] + Math.hypot(p[0] - q[i - 1][0], p[1] - q[i - 1][1])); }); const L = run.at(-1) || 1, n = 40, on = s => { let i = 1; while (i < q.length - 1 && run[i] < s) i++; const u = (s - run[i - 1]) / ((run[i] - run[i - 1]) || 1); return [q[i - 1][0] + (q[i][0] - q[i - 1][0]) * u, q[i - 1][1] + (q[i][1] - q[i - 1][1]) * u]; }; c.lineCap = 'butt';
+      for (let i = 0; i < n; i++) { const a = Math.min(1, heightAt(o.heights, (i + .5) / n) / (o.high * .4)), z = [on(L * i / n), on(L * (i + 1) / n)], wd = Math.min(o.wide, 1.2); c.globalAlpha = .55 * a; line(z, '#8d6433', Math.max(wd * 1.5, cell * 2.6)); c.globalAlpha = .7 * a; line(z, '#dcb77e', Math.max(wd * .7, cell)); } c.globalAlpha = 1; }
     else if (t === 'bund') { c.globalAlpha = .55; line(q, '#8d6433', Math.max(o.wide * 1.5, cell * 2.6)); c.globalAlpha = .7; line(q, '#dcb77e', Math.max(o.wide * .7, cell)); c.globalAlpha = 1; }
     else if (['wall', 'fence', 'culvert'].includes(t)) line(q, t === 'wall' ? '#8f4a30' : '#3a4149', span * .003); });
   c.lineCap = 'round'; rings.forEach(q => { line(q, 'rgba(255,255,255,.9)', span * .0095, [], true); line(q, '#e01818', span * .006, [], true); });
