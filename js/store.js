@@ -28,6 +28,12 @@ export function saveSurvey(s) {
 }
 export const deleteSurvey = id => write(KEY_SURVEYS, surveys().filter(s => s.id !== id));
 
+// Surveys joined into one land: { id, name, blocks: [{ id, level }] }, level in metres above the chosen zero, or null
+const KEY_JOINS = 'ls.joins.v1';
+export const joins = () => read(KEY_JOINS, []);
+export const saveJoin = j => write(KEY_JOINS, [j, ...joins().filter(x => x.id !== j.id)]);
+export const deleteJoin = id => write(KEY_JOINS, joins().filter(x => x.id !== id));
+
 export const areas = () => read(KEY_AREAS, []);
 export const saveAreas = a => write(KEY_AREAS, a);
 
@@ -78,7 +84,7 @@ function cleanTapes(f) {
   for (const [k, v] of Object.entries(q)) { const m = /^(\d{1,3})(?:-(\d{1,3}))?$/.exec(k); if (m && +m[1] < n && (m[2] == null || (+m[2] < n && +m[2] > +m[1])) && num(v) && v > 0 && v < 1e4) o[k] = v; }
   if (Object.keys(o).length) f.tapes = o; else delete f.tapes;
 }
-function cleanSurvey(s) {
+export function cleanSurvey(s) {
   if (!s || typeof s !== 'object' || !/^[\w-]{1,60}$/.test(s.id) || !Array.isArray(s.stations) || !s.stations.every(p => p && num(p.lat) && num(p.lon))) return null;
   s.project = s.project && typeof s.project === 'object' ? s.project : {};
   s.stations.forEach(p => { if (p.curve !== true) delete p.curve; if (p.bend !== 'in' && p.bend !== 'out') delete p.bend; p.id = String(p.id); if (!num(p.acc)) p.acc = 0; });

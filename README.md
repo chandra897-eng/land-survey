@@ -174,6 +174,22 @@ cannot measure it either. Tap **Mark a raised field edge**, enter its height and
 every bend, or walk along it. Then say whether the field is higher on one side. The edge is drawn on the plan with short strokes pointing
 down, and stands up in the 3D view. Low edges are drawn higher than the rest so that they can be seen; the note under the view says how much.
 
+### Land on several levels, joined blocks
+
+Survey each part of the land as a survey of its own, for example the field, the lower yard and the house yard. Then tap **Join surveys into one
+land** on the home page, tick the parts (up to 12), and say how many feet each lies above or below one place that you choose as zero. Under
+**Topography** heights come from satellites; here they are the heights you measured. Blocks on the same level stay flat to each other, and between
+different heights the 3D view draws a slope. **Survey one more block** adds another part at any time. **Add stairs** marks stairs from the top
+step to the bottom step.
+
+The report has a joined plan with the total area, one 3D view of everything, and then the sheets of every block, in one PDF.
+
+### Sharing a link
+
+**Share a link with 3D and report** makes a link that opens the 3D view and the full report in any browser. There is no server: the survey itself
+is packed into the link, after the `#`, which browsers do not send to the website. Anyone who gets the link can open it, and it cannot be taken
+back. Owner, survey numbers and neighbours can be left out. A link shows the survey as it was when the link was made.
+
 ### Water trench
 
 **Around the land → Add water trench.** Choose the two corners it runs between, for example A to D, which way round, its width and

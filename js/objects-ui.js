@@ -293,6 +293,14 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
     if (a === 'walk') return walk(t, w > 0 ? w : undefined);
     start(t); if (w > 0) draft.w = w; toast('Begin where the path meets the land. Add a point at every bend; the line is drawn smooth.', 5000);
   }
+  // ---- Stairs from one level of the land to another, marked from the top to the bottom ----
+  async function addStairs() {
+    const a = await modal(`<h3>Stairs</h3><p>Mark the <b>top step first</b>, then the bottom step, with a point at every bend between them. They may lie outside the boundary.</p>
+      <label>How many steps?<input id="kN" type="number" inputmode="numeric" min="1" step="1"></label><label>Width of the stairs${lenInputs('kW', 4 * G.FT, 'ft')}</label><label>Height of one step (optional)${lenInputs('kR', 0, 'ft')}</label>`,
+    [{ label: 'Cancel', value: false }, { label: 'Mark on the map', value: true, cls: 'primary' }]);
+    if (!a) return; const n = Math.round(+$('kN').value), w = readTape('kW', 'ft'), r = readTape('kR', 'ft');
+    start('steps'); if (n > 0 && n < 5000) draft.n = n; if (w > 0) draft.w = w; if (r > 0) draft.rise = r; toast('Put the cross on the top step.', 5000);
+  }
   // ---- A raised field edge (bund): too low for GPS or satellite heights, so it is marked and gets its height by tape ----
   async function addBund() {
     const a = await modal(`<h3>Raised field edge</h3><p>Mark the line from one end to the other, with a point at every bend. Mark each edge as a line of its own. The 3D view then lifts the ground there.</p>
@@ -726,7 +734,7 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
         $('objLocate').onclick = () => { startGps(); const f = recent.at(-1); if (f) centreOn(f, Math.max(19, map.getZoom())); else toast('Finding your position…'); };
       }
       map.setView(ringOf()[0], 18, { animate: false }); map.invalidateSize({ animate: false }); menu(); fit(); redraw();
-      ({ way: () => addWay(), trench: () => trench(), bund: () => addBund(), next: neighbours })[todo]?.();
+      ({ way: () => addWay(), trench: () => trench(), bund: () => addBund(), stairs: () => addStairs(), next: neighbours })[todo]?.();
     },
     close() { stopRec(); if (trk) { if (trk.fixes.length > 4) { trk.steps.forEach(x => { x.j ??= trk.fixes.length - 1; }); const f = saveWalk(); if (f) flights.forEach(x => s.features.push(flight(f, x))); flights = []; F.settle(s.features, st); persist(); } else endWalk(); }
       if (mode === 'place' && draft?.host) { if (draft.pts.length > 1) commit(); }

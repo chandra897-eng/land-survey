@@ -1,5 +1,5 @@
 // Terrain: elevation grid from Terrarium DEM tiles, contour generation, slope stats, 3D view.
-import { DEM_URL, lon2x, lat2y } from './offline.js';
+import { DEM_URL, fetchTile, lon2x, lat2y } from './offline.js';
 import { localPlane, outline } from './geo.js';
 
 const tileCache = new Map();
@@ -10,7 +10,7 @@ async function loadTile(z, x, y) {
   if (tileCache.has(key)) return tileCache.get(key);
   const p = (async () => {
     const url = DEM_URL.replace('{z}', z).replace('{x}', x).replace('{y}', y);
-    const res = await fetch(url, { mode: 'cors' });
+    const res = await fetchTile(url);
     if (!res.ok) throw new Error('DEM tile ' + res.status);
     const bmp = await createImageBitmap(await res.blob());
     const canvas = Object.assign(document.createElement('canvas'), { width: 256, height: 256 });
@@ -140,6 +140,9 @@ export function bboxAround(stations, padFrac = 0.35, minPadM = 40) {
   const lonPad = Math.max((e - w) * padFrac, minPadM / (111320 * Math.cos((n + s) / 2 * Math.PI / 180)));
   return { north: n + latPad, south: s - latPad, east: e + lonPad, west: w - lonPad };
 }
+
+// Only the ground heights, for several blocks at once
+export const groundOnly = async stations => ({ grid: await elevationGrid(bboxAround(stations, .25, 45)) });
 
 // Terrain analysis for a parcel: elevations at stations + statistics inside polygon.
 export async function analyse(stations) {

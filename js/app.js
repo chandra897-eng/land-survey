@@ -9,13 +9,14 @@ import * as S from './store.js';
 import * as OFF from './offline.js';
 import * as T from './terrain.js';
 import { buildBlock, createBlock, blockPicture, bestScale, edgeScale } from './block3d.js';
+import * as J from './join.js';
 import * as R from './report.js';
 import * as X from './export.js';
 import * as A from './adjust.js';
 import { createObjectsUI, drawFeatures } from './objects-ui.js';
 import { iconSVG, typeOf, lookOf } from './symbols.js';
 
-const APP_VERSION = '1.14.0';
+const APP_VERSION = '1.15.0';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let cfg = S.settings();
@@ -42,7 +43,7 @@ function modal(html, buttons = [{ label: 'OK', value: true, cls: 'primary' }]) {
 const confirmBox = (title, text, ok = 'OK', cls = 'primary') =>
   modal(`<h3>${esc(title)}</h3><p>${text}</p>`, [{ label: 'Cancel', value: false }, { label: ok, value: true, cls }]);
 
-const VIEWS = { home: 'Land Survey', offline: 'Offline maps', new: 'New survey', survey: 'Survey', result: 'Survey result', report: 'Survey report', objects: 'Add to the plan', fence: 'Fence and wall', transfer: 'Move surveys', settings: 'Settings' };
+const VIEWS = { home: 'Land Survey', offline: 'Offline maps', new: 'New survey', survey: 'Survey', result: 'Survey result', report: 'Survey report', objects: 'Add to the plan', fence: 'Fence and wall', join: 'Joined land', joinEdit: 'Join surveys', shared: 'Shared survey', transfer: 'Move surveys', settings: 'Settings' };
 function show(name, { title, replace = false, data } = {}) {
   if (replace) stack.pop();
   stack.push({ name, title: title || VIEWS[name], data });
@@ -59,7 +60,7 @@ function render() {
   if (top.name !== 'objects') objectsUI?.close();
   window.scrollTo(0, 0);
   ({ home: renderHome, offline: renderOffline, new: renderNew, survey: () => {}, result: () => renderResult(top.data),
-     report: () => renderReport(top.data), settings: renderSettings, objects: () => renderObjects(top.data), fence: () => renderFence(top.data), transfer: renderTransfer })[top.name]?.();
+     report: () => renderReport(top.data), settings: renderSettings, objects: () => renderObjects(top.data), fence: () => renderFence(top.data), transfer: renderTransfer, join: () => renderJoin(top.data), joinEdit: () => renderJoinEdit(top.data), shared: () => renderShared(top.data) })[top.name]?.();
 }
 async function back() {
   const top = stack[stack.length - 1];
@@ -146,6 +147,12 @@ async function renderHome() {
       <div class="area">${P ? R.fmtArea(P.area, cfg.primaryArea) : '—'}</div></button>`;
   }).join('') : `<div class="empty">No surveys yet. Tap <b>New survey</b> to measure your first parcel.<br><br>Tip: turn on <b>Practice mode</b> to try it at home with simulated GPS.</div>`;
   $('surveyList').querySelectorAll('[data-id]').forEach(b => b.onclick = () => show('result', { data: b.dataset.id }));
+
+  const js = S.joins().map(j => ({ j, parts: joinParts(j) })).filter(x => x.parts.length);
+  $('joinBox').innerHTML = done.length < 2 && !js.length ? '' : `<h2 class="sec">Joined land</h2>${js.map(({ j, parts }) => `<button class="survey-item" data-join="${esc(j.id)}">${shapeThumb(parts[0].sc.stations)}<div class="meta"><b>${esc(j.name || 'Joined land')}</b><small>${parts.length} block${parts.length > 1 ? 's' : ''}</small></div><div class="area">${R.fmtArea(J.totals(parts).area, cfg.primaryArea)}</div></button>`).join('')}
+    <button class="btn wide" id="btnJoin">Join surveys into one land</button><p class="hint">For land on different levels, or with separate parts. You get one 3D view, one PDF and one link.</p>`;
+  $('joinBox').querySelectorAll('[data-join]').forEach(b => b.onclick = () => show('join', { data: b.dataset.join }));
+  if ($('btnJoin')) $('btnJoin').onclick = () => show('joinEdit', { data: null });
 
   const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
   const swReady = !!navigator.serviceWorker?.controller;
@@ -1117,7 +1124,7 @@ function renderResult(id, keepView = false) {
       ${compare}
     </div>
     ${notes}
-    <div class="btn-grid mt"><button class="btn primary big span" id="rReport">View survey report (PDF)</button></div>
+    <div class="btn-grid mt"><button class="btn primary big span" id="rReport">View survey report (PDF)</button><button class="btn span" id="rLink">Share a link with 3D and report</button></div>
 
     <h2 class="sec">Around the land</h2>
     <div class="card flat around">${nextTo(sc, true).map(g => `<button data-next="${esc(g.a)}"><b>${esc(g.name)}</b><span>${g.e ? `${esc(nextName(g.e))}${g.e.no ? `<small>${esc(nextNo(g.e))}</small>` : ''}` : '<em>Who is next to it?</em>'}</span><small>${esc(g.dir)}</small></button>`).join('')}
@@ -1206,6 +1213,7 @@ function renderResult(id, keepView = false) {
   $('rFence').onclick = () => { if (!readForm()) return; S.saveSurvey(s); show('fence', { data: s.id }); };
   $('rGrass').onchange = e => { if (!readForm()) return; if (e.target.checked) s.ground = 'grass'; else delete s.ground; S.saveSurvey(s); renderResult(id, true); };
   $('rEdit').onclick = () => editDetails(s);
+  $('rLink').onclick = () => { if (!readForm()) return; S.saveSurvey(s); shareLink(s.project.name || 'Land survey', [{ s, level: null }]); };
   $('rObj').onclick = () => { if (!readForm()) return; S.saveSurvey(s); dragMode = false; show('objects', { data: s.id }); };
   $('rSend').onclick = () => { if (!readForm()) return; S.saveSurvey(s); sendSurveys([S.getSurvey(s.id)]); };
   $('rDrag').onclick = () => { if (!readForm()) return; S.saveSurvey(s); dragMode = !dragMode; renderResult(id, true); if (dragMode) { toast('Drag a corner label to the exact boundary mark'); $('mapResult').scrollIntoView({ behavior: 'smooth' }); } };
@@ -1314,14 +1322,13 @@ function renderResult(id, keepView = false) {
       lv.lines.forEach(line => L.polyline(line.map(([i, j]) => { const p = t.grid.toLatLon(i, j); return [p.lat, p.lon]; }),
         { color: '#ffd27a', weight: major ? 2 : 1, opacity: major ? 0.95 : 0.7, interactive: false }).addTo(cl));
     });
+    clear3D('terrainBox');
     $('terrainBox').innerHTML = `
       <div class="units" style="margin-top:0">
         <div>Lowest<b>${st.min.toFixed(1)} m</b></div><div>Highest<b>${st.max.toFixed(1)} m</b></div><div>Relief<b>${(st.max - st.min).toFixed(1)} m</b></div>
         <div>Avg. slope<b>${st.slopeMean.toFixed(1)}%</b></div><div>Max slope<b>${st.slopeMax.toFixed(1)}%</b></div><div>Contours<b>${st.interval} m</b></div>
       </div>
-      <div class="block3d" id="b3d"><canvas id="cv3d"></canvas><button class="btn sm" id="b3Full">Full screen</button><p id="b3Wait">Preparing the 3D view…</p></div>
-      <div class="tabs3d"><span>Height</span>${[1, 2, 3, 5].map(e => `<button class="btn sm" data-ex="${e}">×${e}</button>`).join('')}</div>
-      <p class="hint" id="b3Note"></p>
+      ${box3D()}
       <button class="btn wide" id="rBund">${iconSVG('bund', 30)} Mark a raised field edge</button>
       <p class="hint">Edges of 1 or 2 feet between the fields are too low for GPS and satellite heights. Mark them once and they stand up in the 3D view.</p>`;
     $('rBund').onclick = () => { if (!readForm()) return; S.saveSurvey(s); dragMode = false; objTodo = 'bund'; show('objects', { data: s.id }); };
@@ -1334,15 +1341,104 @@ function renderResult(id, keepView = false) {
 
 let block = null;
 const feetHigh = m => R.fmtTape(m, 'ft').replace(/ 0 in$/, '').replace(/^0 ft /, '');
-async function show3D(sc, t) {
-  const box = $('b3d'), cv = $('cv3d'), B = await buildBlock(sc, t); if (!box.isConnected) return;
+const box3D = () => `<div class="block3d" id="b3d"><canvas id="cv3d"></canvas><button class="btn sm" id="b3Full">Full screen</button><p id="b3Wait">Preparing the 3D view…</p></div>
+      <div class="tabs3d"><span>Height</span>${[1, 2, 3, 5].map(e => `<button class="btn sm" data-ex="${e}">×${e}</button>`).join('')}</div>
+      <p class="hint" id="b3Note"></p>`;
+// Only one page at a time may hold these ids
+const clear3D = keep => { block?.free(); block = null; for (const id of ['terrainBox', 'joinBody', 'sharedBody']) if (id !== keep && $(id)?.querySelector('#b3d')) $(id).innerHTML = ''; };
+async function show3D(sc, t, parts) {
+  const box = $('b3d'), cv = $('cv3d'), B = await buildBlock(sc, t, parts); if (!box.isConnected) return;
   block?.free(); block = createBlock(cv, B); $('b3Wait').hidden = true;
-  const note = () => { const ex = block.state.ex, e = edgeScale(B, ex) * ex; $('terrainBox').querySelectorAll('[data-ex]').forEach(b => b.classList.toggle('primary', +b.dataset.ex === ex));
-    $('b3Note').innerHTML = `Drag to turn, pinch to zoom. Heights are drawn ${ex > 1 ? `<b>${ex} times</b> larger` : 'true to scale'}${B.low < Infinity ? `, and the field edges <b>${e} times</b>, so that ${feetHigh(B.low)} can be seen` : ''}. ${B.hasPhoto ? '' : 'The satellite picture is not available offline here. '}The ground comes from a public elevation model (about ${t.grid.sourceRes.toFixed(0)} m grid), not from levels measured on the site.`; };
-  $('terrainBox').querySelectorAll('[data-ex]').forEach(b => b.onclick = () => { block.scale(+b.dataset.ex); note(); }); note();
+  const own = parts?.some(p => p.level != null), bs = box.parentElement.querySelectorAll('[data-ex]');
+  const note = () => { const ex = block.state.ex, e = edgeScale(B, ex) * ex; bs.forEach(b => b.classList.toggle('primary', +b.dataset.ex === ex));
+    $('b3Note').innerHTML = `Drag to turn, pinch to zoom, move it with two fingers. Heights are drawn ${ex > 1 ? `<b>${ex} times</b> larger` : 'true to scale'}${B.low < Infinity ? `, and the field edges <b>${e} times</b>, so that ${feetHigh(B.low)} can be seen` : ''}. ${B.hasPhoto ? '' : 'The satellite picture could not be loaded. '}${own ? 'The blocks stand at the heights entered. ' : ''}${t.grid.flat ? `Ground heights could not be loaded, so the ${own ? 'surroundings are' : 'land is'} drawn flat.` : `The ${own ? 'ground around them' : 'ground'} comes from a public elevation model (about ${t.grid.sourceRes.toFixed(0)} m grid), not from levels measured on the site.`}`; };
+  bs.forEach(b => b.onclick = () => { block.scale(+b.dataset.ex); note(); }); note();
   $('b3Full').onclick = () => { const on = box.classList.toggle('full'); $('b3Full').textContent = on ? 'Close' : 'Full screen'; document.body.style.overflow = on ? 'hidden' : ''; block.draw(); };
 }
 window.addEventListener('resize', () => { if ($('cv3d')?.isConnected) block?.draw(); });
+
+// ---------------- SEVERAL BLOCKS AS ONE LAND ----------------
+const asParts = list => list.map(({ s, level }, i) => { const { Ad, sc, P } = correctedView(s), p = { s, sc, Ad, P, level: level ?? null }; const l = R.plotLocation(sc.stations); p.mid = { lat: l.lat, lon: l.lon }; p.label = `${i + 1} ${J.blockName(p, i)}${p.level == null ? '' : ` · ${J.levelText(p.level)}`}`; return p; });
+const joinParts = j => asParts((j?.blocks || []).map(b => ({ s: S.getSurvey(b.id), level: b.level })).filter(b => b.s?.status === 'complete'));
+const grounds = new Map();
+async function joinGround(parts) {
+  const st = parts.flatMap(p => p.sc.stations), key = st.map(p => p.lat.toFixed(6) + p.lon.toFixed(6)).join(); if (grounds.has(key)) return grounds.get(key);
+  try { const t = await Promise.race([T.groundOnly(st), new Promise((_, no) => setTimeout(() => no(new Error('timeout')), 20000))]); grounds.set(key, t); return t; }
+  catch (e) { console.warn('ground heights', e); return { grid: { flat: true, sample: () => 0, sourceRes: 0 } }; }
+}
+// The page of a joined land, and of a survey opened from a link
+function landPage(el, name, parts, buttons) {
+  const sum = J.totals(parts), many = parts.length > 1; clear3D(el);
+  $(el).innerHTML = `<h2 class="sec" style="margin-top:4px">${esc(name)}</h2><div class="area-hero"><div class="k">${many ? 'Total area' : 'Area'}</div><div class="v">${R.fmtArea(sum.area, cfg.primaryArea)}</div><div class="pm">${R.fmtArea(sum.area, 'sqft')}${many ? ` in ${parts.length} blocks` : ''}</div></div>
+    <div class="land3d">${box3D()}</div>
+    ${many ? `<div class="blocks">${parts.map((p, i) => `<div><i>${i + 1}</i><span><b>${esc(J.blockName(p, i))}</b><small>${J.levelText(p.level) === 'Not given' ? 'Height not given' : J.levelText(p.level)}${sum.inside[i] >= 0 ? `, lies inside block ${sum.inside[i] + 1}` : ''}</small></span><em>${R.fmtArea(p.P.area, cfg.primaryArea)}<small>${R.fmtArea(p.P.area, 'sqft')}</small></em></div>`).join('')}</div>` : ''}
+    ${buttons}`;
+  const top = stack.at(-1); joinGround(parts).then(t => stack.at(-1) === top && show3D(parts[0].sc, t, many ? parts : undefined)).catch(e => { console.warn(e); if ($('b3Wait')) $('b3Wait').textContent = 'The 3D view does not work in this browser. The report below has everything else.'; });
+}
+function renderJoin(id) {
+  const j = S.joins().find(x => x.id === id), parts = joinParts(j); if (!parts.length) { S.deleteJoin(id); return back(); }
+  const name = j.name || 'Joined land', use = parts.map(p => ({ s: p.s, level: p.level }));
+  landPage('joinBody', name, parts, `<div class="btn-grid mt"><button class="btn primary big span" id="jRep">View the report of all blocks (PDF)</button><button class="btn big span" id="jLink">Share a link with 3D and report</button></div>
+    <h2 class="sec">Add to this land</h2><div class="btn-grid"><button class="btn" id="jEdit">Add a block or change heights</button><button class="btn" id="jStair">${iconSVG('steps', 26)} Add stairs</button></div>
+    <p class="hint">Stairs join the levels in the 3D view. Mark them from the top step to the bottom step.</p><button class="btn wide" id="jDel">Separate the blocks</button><p class="hint">Separating keeps every survey.</p>`);
+  $('jRep').onclick = () => show('report', { data: { name, parts } });
+  $('jLink').onclick = () => shareLink(name, use);
+  $('jEdit').onclick = () => show('joinEdit', { data: id });
+  $('jStair').onclick = async () => {
+    const at = parts.length < 2 ? parts[0].s.id : await modal(`<h3>Stairs</h3><label>Which block are the stairs at?<select id="jAt">${parts.map((p, i) => `<option value="${i}">${i + 1}. ${esc(J.blockName(p, i))}</option>`).join('')}</select></label><p class="hint">For stairs between two blocks choose either one. They are drawn on that block's plan, and in the joined plan and 3D view.</p>`, [{ label: 'Cancel', value: false }, { label: 'Next', value: true, cls: 'primary' }]) && parts[+$('jAt').value].s.id;
+    if (at) { objTodo = 'stairs'; show('objects', { data: at }); } };
+  $('jDel').onclick = async () => { if (await confirmBox('Separate the blocks?', 'The joined land is removed. All its surveys stay as they are.', 'Separate')) { S.deleteJoin(id); back(); } };
+}
+let draftJoin = null;
+function renderJoinEdit(id) {
+  const old = S.joins().find(x => x.id === id), list = S.surveys().filter(s => s.status === 'complete'), d = draftJoin?.id === id ? draftJoin : null; draftJoin = null;
+  const now = new Map((d || old)?.blocks.map(b => [b.id, b.level]) || []), side = v => v == null ? '' : v > 0 ? 'up' : v < 0 ? 'down' : 'zero';
+  $('joinEditBody').innerHTML = `<label>Name of the whole land<input id="jName" value="${esc((d || old)?.name)}" placeholder="e.g. Family land"></label>
+    <h2 class="sec">1. Choose one place as zero</h2><p class="hint">Pick a place everyone knows, such as the road or the yard of the house. Every height is counted from there.</p>
+    <h2 class="sec">2. Tick the blocks and give their heights</h2><p class="hint">Blocks on the same level stay flat to each other. Between different heights the 3D view draws a slope.</p>
+    <div class="join-list">${list.map(s => { const on = now.has(s.id), v = now.get(s.id); return `<div class="join-row" data-s="${esc(s.id)}"><label class="check"><input type="checkbox" ${on ? 'checked' : ''}><span><b>${esc(s.project.name || 'Untitled survey')}</b><small>${R.fmtDate(s.created)} · ${s.stations.length} corners</small></span></label>
+      <div class="join-h" ${on ? '' : 'hidden'}><select aria-label="Height of this block">${[['', 'Height not known'], ['zero', 'Same level as zero'], ['up', 'Above zero by'], ['down', 'Below zero by']].map(([k, t]) => `<option value="${k}" ${side(v) === k ? 'selected' : ''}>${t}</option>`).join('')}</select><div class="join-m" ${v ? '' : 'hidden'}>${lenInputs('jh' + s.id, Math.abs(v || 0), 'ft')}</div></div></div>`; }).join('')}</div>
+    <div class="warnbox" id="jMsg" hidden></div><button class="btn primary big wide mt" id="jSave">${old ? 'Save' : 'Join these blocks'}</button><button class="btn wide" id="jNew">Survey one more block</button><p class="hint">Survey it like any other land. When it is finished, come back here and tick it.</p>`;
+  const rows = [...document.querySelectorAll('.join-row')], say = m => { $('jMsg').hidden = false; $('jMsg').textContent = m; $('jMsg').scrollIntoView({ block: 'center' }); return null; };
+  rows.forEach(row => { const c = row.querySelector('[type=checkbox]'), sel = row.querySelector('select'); c.onchange = () => { row.querySelector('.join-h').hidden = !c.checked; }; sel.onchange = () => { row.querySelector('.join-m').hidden = !['up', 'down'].includes(sel.value); }; });
+  const read = strict => { const blocks = [];
+    for (const row of rows) { if (!row.querySelector('[type=checkbox]').checked) continue; const k = row.querySelector('select').value, m = readLen('jh' + row.dataset.s, 'ft'), nm = row.querySelector('b').textContent;
+      if (strict && ['up', 'down'].includes(k) && !(m > 0 && m < 900)) return say(`Enter how many feet ${nm} lies ${k === 'up' ? 'above' : 'below'} zero.`);
+      blocks.push({ id: row.dataset.s, level: k === 'zero' ? 0 : k === 'up' && m > 0 ? m : k === 'down' && m > 0 ? -m : null }); }
+    return blocks; };
+  $('jSave').onclick = () => {
+    const blocks = read(true); if (!blocks) return; if (blocks.length < 2) return say('Tick at least two surveys.'); if (blocks.length > J.MAX_BLOCKS) return say(`One joined land can have up to ${J.MAX_BLOCKS} blocks.`);
+    const far = J.apart(blocks.map(b => S.getSurvey(b.id).stations)); if (far > J.MAX_APART) return say(`These surveys lie ${(far / 1000).toFixed(1)} km apart. Only blocks near each other can be joined.`);
+    const j = { id: old?.id || 'j' + Date.now().toString(36), name: $('jName').value.trim(), blocks }; S.saveJoin(j);
+    stack.pop(); if (old) render(); else show('join', { data: j.id });
+  };
+  $('jNew').onclick = () => { draftJoin = { id, name: $('jName').value, blocks: read(false) || [] }; show('new'); };
+}
+function renderShared(d) {
+  const parts = asParts(d.blocks), name = d.name || 'Land survey';
+  landPage('sharedBody', name, parts, `<div class="btn-grid mt"><button class="btn primary big span" id="sRep">Open the full survey report</button></div><p class="hint">The report can be saved as a PDF. Someone shared this survey with you; your changes do not reach them.</p>`);
+  $('sRep').onclick = () => show('report', { data: { name, parts } });
+}
+const linkBase = () => location.origin + location.pathname.replace(/index\.html$/, '');
+async function shareLink(name, blocks) {
+  let links; const units = { distUnit: cfg.distUnit, primaryArea: cfg.primaryArea, areaUnits: cfg.areaUnits, tapeUnit: cfg.tapeUnit };
+  try { links = await Promise.all([true, false].map(p => J.packLink(linkBase(), name, blocks, units, p))); } catch { return toast('The link could not be made on this phone.'); }
+  const send = async () => {
+    const url = links[$('lkNames').checked ? 0 : 1];
+    if (navigator.share) { try { await navigator.share({ title: name, url }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+    try { await navigator.clipboard.writeText(url); toast('Link copied. Paste it into a message.', 3500); } catch { modal(`<h3>Copy this link</h3><textarea rows="6" readonly>${esc(url)}</textarea>`); }
+  };
+  await modal(`<h3>Share a link</h3><p>Whoever opens it sees the 3D view and the full report, on any phone or computer. They need internet, but no app.</p>
+    <label class="check"><input type="checkbox" id="lkNames" checked> Include owner, survey numbers and neighbours</label>
+    <div class="warnbox"><b>Send it only to people who may see this land.</b> The link holds the exact place and boundary. Anyone who gets it can open it, and it cannot be taken back. Later changes need a new link.</div>`,
+  [{ label: 'Cancel', value: false }, { label: 'Share link', value: true, cls: 'primary', check: () => { send(); return true; } }]);
+}
+async function openLink() {
+  if (!location.hash.startsWith('#v=')) return false;
+  try { const d = await J.readLink(location.hash); if (!d) throw new Error('bad'); asParts(d.blocks); cfg = { ...cfg, ...d.units }; stack.length = 0; document.title = d.name || 'Shared survey'; show('shared', { data: d }); return true; }
+  catch (e) { console.warn(e); toast('This link is not complete. Ask for it to be sent again.', 6000); return false; }
+}
+window.addEventListener('hashchange', () => { if (!surveying()) openLink(); });
 
 const landDetails = pre => Object.fromEntries([['khata', 'Khata'], ['taluk', 'Taluk'], ['district', 'Dist'], ['north', 'N'], ['south', 'S'], ['east', 'E'], ['west', 'W']].map(([k, id]) => [k, $(pre + id).value.trim()]));
 async function editDetails(s) {
@@ -1361,6 +1457,7 @@ async function editDetails(s) {
 
 // ---------------- REPORT ----------------
 async function renderReport(id) {
+  if (typeof id === 'object') return renderLandReport(id);
   const s = S.getSurvey(id), { Ad, sc, P } = correctedView(s);
   $('report').innerHTML = '<p class="hint" style="padding:20px">Preparing report…</p>';
   let t = null, view = null; try { t = await loadTerrain(sc); } catch {}
@@ -1377,6 +1474,26 @@ async function renderReport(id) {
   document.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => { copyKind = b.dataset.copy; draw(); });
   draw();
   document.title = `${s.project.name || 'Survey'} — ${R.drawingNo(s)}`;
+}
+// One report for all the blocks: joined plan, joined 3D view, then the sheets of each block
+async function renderLandReport(d) {
+  const { name, parts } = d, many = parts.length > 1, here = () => stack.at(-1).name === 'report' && stack.at(-1).data === d;
+  $('report').innerHTML = '<p class="hint" style="padding:20px">Preparing report…</p>';
+  const ts = await Promise.all(parts.map(p => loadTerrain(p.sc).catch(() => null))); let view = null;
+  const picture = async () => { if (view || cfg.view3d === false) return; try { const g = await joinGround(parts); if (many || !g.grid.flat) view = blockPicture(await buildBlock(parts[0].sc, g, many ? parts : undefined)); } catch (e) { console.warn(e); } };
+  await picture(); if (!here()) return;
+  const sheet = svg => `<div class="page plan-page">${svg}</div>`;
+  const draw = () => {
+    const work = copyKind === 'working', c = { ...cfg, copy: copyKind }, v = cfg.view3d === false ? null : view;
+    const html = (many ? sheet(J.joinedPlan(name, parts, c)) + (v ? sheet(J.joinedView(name, parts, v)) : '') : '') + parts.map((p, i) => R.buildReport(p.sc, p.P, ts[i], { ...c, view: many || !ts[i] ? null : v }, p.Ad)).join('');
+    reportPages = PDF.layoutPages(html, name); reportPages.title = `${name} - ${work ? 'working copy' : many ? 'joined plan' : 'boundary plan'}`;
+    $('report').replaceChildren(...reportPages); fitPages();
+    document.querySelectorAll('[data-copy]').forEach(b => b.setAttribute('aria-selected', b.dataset.copy === copyKind));
+    $('copyHint').textContent = `${work ? 'For you: accuracy, GPS-only comparison and tape tally.' : 'For submitting: final boundary, sizes and area.'}${many ? ` ${reportPages.length} sheets for ${parts.length} blocks.` : ''}`;
+  };
+  $('rep3d').checked = cfg.view3d !== false; $('rep3d').onchange = async e => { cfg.view3d = e.target.checked; if (stack[0].name !== 'shared') S.saveSettings(cfg); await picture(); if (here()) draw(); };
+  document.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => { copyKind = b.dataset.copy; draw(); });
+  draw(); document.title = name;
 }
 let copyKind = 'official', reportPages = [];
 const fitPages = () => { const w = $('report').clientWidth - 20; if (w > 0) $('report').style.setProperty('--z', Math.min(1.25, w / 794).toFixed(4)); };
@@ -1472,4 +1589,4 @@ if ('serviceWorker' in navigator) {
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && navigator.onLine && swReg && Date.now() - lastCheck > 300000) { lastCheck = Date.now(); swReg.update().catch(() => {}); } });
 }
 window.addEventListener('online', () => stack[stack.length - 1]?.name === 'home' && renderHome());
-show('home');
+openLink().then(ok => { if (!ok) show('home'); });

@@ -4,7 +4,7 @@ import * as G from './geo.js';
 import { describe } from './features.js';
 import { highOf, lookOf } from './symbols.js';
 import { nextTo, nextName, sideLine, facing } from './beside.js';
-import { IMAGERY_URL } from './offline.js';
+import { IMAGERY_URL, fetchTile } from './offline.js';
 
 const TEX = 2048, MESH = 400;
 const smooth = t => { t = Math.max(0, Math.min(1, t)); return t * t * (3 - 2 * t); };
@@ -12,7 +12,7 @@ const hex = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16) / 255);
 
 // ---------- Ground photo ----------
 async function tile(z, x, y) {
-  const r = await fetch(IMAGERY_URL.replace('{z}', z).replace('{x}', x).replace('{y}', y), { mode: 'cors' }); if (!r.ok) return null;
+  const r = await fetchTile(IMAGERY_URL.replace('{z}', z).replace('{x}', x).replace('{y}', y)); if (!r.ok) return null;
   const b = await r.blob(); if (b.size === 2521) return null;                       // the server's "no photo here" picture
   return createImageBitmap(b);
 }
@@ -33,9 +33,10 @@ async function photo(ctx, nw, se) {
 }
 
 // ---------- Everything that does not depend on the viewing angle ----------
-export async function buildBlock(survey, terrain) {
-  const st = survey.stations, pl = G.localPlane(st), at = p => { const q = pl.project(p.lat, p.lon); return [q.x, q.y]; };
-  const ring = G.outline(st).map(at), xs = ring.map(p => p[0]), ys = ring.map(p => p[1]), objs = describe(survey);
+// parts: several blocks of one land, [{ sc, level, name }], each lifted to its own height
+export async function buildBlock(survey, terrain, parts) {
+  const all = parts || [{ sc: survey, level: null }], st = all.flatMap(p => p.sc.stations), pl = G.localPlane(st), at = p => { const q = pl.project(p.lat, p.lon); return [q.x, q.y]; };
+  const rings = all.map(p => G.outline(p.sc.stations).map(at)), objs = all.flatMap(p => describe(p.sc)), way = parts ? objs.filter(o => o.f.type === 'steps').flatMap(o => o.pts.map(at)) : [], ring = [...rings.flat(), ...way], xs = ring.map(p => p[0]), ys = ring.map(p => p[1]);
   let x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
   const pad = Math.max(6, Math.min(34, Math.max(x1 - x0, y1 - y0) * .18)); x0 -= pad; x1 += pad; y0 -= pad; y1 += pad;
   const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, w = Math.max(x1 - x0, (y1 - y0) * .6), h = Math.max(y1 - y0, w * .6), span = Math.max(w, h);
@@ -46,9 +47,34 @@ export async function buildBlock(survey, terrain) {
 
   // Ground: the elevation model, softened over its own cell size so that its steps do not show
   let base = new Float32Array(nx * ny);
-  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const p = ll(x0 + i * cell, y1 - j * cell), v = terrain.grid.sample(p.lat, p.lon); base[j * nx + i] = Number.isFinite(v) ? v : terrain.stats.mean; }
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const p = ll(x0 + i * cell, y1 - j * cell), v = terrain.grid.sample(p.lat, p.lon); base[j * nx + i] = Number.isFinite(v) ? v : terrain.stats?.mean ?? 0; }
   const blur = (src, n, m, stepIn, stepOut, r) => { const out = new Float32Array(src.length); for (let k = 0; k < m; k++) { let sum = 0; const g = i => src[k * stepOut + Math.max(0, Math.min(n - 1, i)) * stepIn]; for (let i = -r; i <= r; i++) sum += g(i); for (let i = 0; i < n; i++) { out[k * stepOut + i * stepIn] = sum / (2 * r + 1); sum += g(i + r + 1) - g(i - r); } } return out; };
   const R = Math.max(1, Math.min(60, Math.round(7 / cell))); for (let t = 0; t < 3; t++) base = blur(blur(base, nx, ny, 1, nx, R), ny, nx, nx, 1, R);
+
+  const spot = (g, x, y) => { const u = Math.max(0, Math.min(nx - 1.001, (x - x0) / cell)), v = Math.max(0, Math.min(ny - 1.001, (y1 - y) / cell)), i = u | 0, j = v | 0, l = j * nx + i; return (g[l] * (1 - u + i) + g[l + 1] * (u - i)) * (1 - v + j) + (g[l + nx] * (1 - u + i) + g[l + nx + 1] * (u - i)) * (v - j); };
+  // Blocks with a height of their own: level inside, and the ground between them runs from one to the next as a bank
+  let stands = () => null;
+  if (all.some(p => p.level != null)) {
+    const P = all.map((p, i) => { const q = rings[i]; return { q, level: p.level, size: Math.abs(q.reduce((s, a, k) => s + a[0] * q[(k + 1) % q.length][1] - q[(k + 1) % q.length][0] * a[1], 0)), dem: q.reduce((s, a) => s + spot(base, ...a), 0) / q.length }; });
+    const known = P.filter(p => p.level != null), zero = known.reduce((s, p) => s + p.dem - p.level, 0) / known.length;
+    const far = (q, x, y) => { let d = Infinity, inn = false; for (let i = 0, j = q.length - 1; i < q.length; j = i++) { const [ax, ay] = q[j], [bx, by] = q[i], dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy || 1))); d = Math.min(d, (x - ax - dx * t) ** 2 + (y - ay - dy * t) ** 2); if ((ay > y) !== (by > y) && x < (bx - ax) * (y - ay) / (by - ay) + ax) inn = !inn; } return inn ? 0 : Math.sqrt(d); };
+    P.sort((a, b) => a.size - b.size);                       // a small block inside a large one keeps its own height
+    for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+      const x = x0 + i * cell, y = y1 - j * cell, l = j * nx + i, g = base[l]; let sw = 0, sz = 0, own = null;
+      for (const p of P) { const d = far(p.q, x, y), z = p.level == null ? g : zero + p.level + (g - p.dem) * smooth(d / 12); if (d < cell * .5) { own = z; break; } const k = 1 / (d * d); sw += k; sz += k * z; }
+      base[l] = own ?? sz / sw;
+    }
+    stands = ([x, y]) => { let best = null; for (const p of known) { const d = far(p.q, x, y); if (d < 3 && (!best || d < best.d - .01)) best = { d, z: zero + p.level }; } return best?.z ?? null; };
+  }
+  // Stairs run evenly from the ground at one end to the ground at the other, and the ground under them follows
+  objs.filter(o => o.f.type === 'steps').forEach(o => {
+    const q = o.pts.map(at), za = stands(q[0]) ?? spot(base, ...q[0]), zb = stands(q.at(-1)) ?? spot(base, ...q.at(-1)), run = [0]; for (let i = 1; i < q.length; i++) run.push(run[i - 1] + Math.hypot(q[i][0] - q[i - 1][0], q[i][1] - q[i - 1][1]));
+    const L = run.at(-1) || 1, half = Math.max((o.wide || 1.2) / 2, span * .005), sh = cell * 2; o.flight = { q, run, L, za, zb, half }; const D = new Map();
+    for (let k = 1; k < q.length; k++) { const [ax, ay] = q[k - 1], dx = q[k][0] - ax, dy = q[k][1] - ay, m = half + sh, L2 = dx * dx + dy * dy; if (!L2) continue;
+      for (let j = Math.max(0, Math.floor((y1 - Math.max(ay, q[k][1]) - m) / cell)); j <= Math.min(ny - 1, Math.ceil((y1 - Math.min(ay, q[k][1]) + m) / cell)); j++) for (let i = Math.max(0, Math.floor((Math.min(ax, q[k][0]) - m - x0) / cell)); i <= Math.min(nx - 1, Math.ceil((Math.max(ax, q[k][0]) + m - x0) / cell)); i++) {
+        const px = x0 + i * cell - ax, py = y1 - j * cell - ay, t = (px * dx + py * dy) / L2; if (t < 0 || t > 1) continue; const d = Math.hypot(px - dx * t, py - dy * t), id = j * nx + i; if (d < m && (!D.has(id) || d < D.get(id)[0])) D.set(id, [d, run[k - 1] + t * (run[k] - run[k - 1])]); } }
+    D.forEach(([d, s], id) => { const f = 1 - smooth((d - half) / sh), z = za + (zb - za) * s / L; base[id] += (z - base[id]) * f; });
+  });
 
   // Raised edges: a rounded ridge, or a step whose level runs out softly into the fields on both sides
   const edge = new Float32Array(nx * ny); let low = Infinity;
@@ -76,7 +102,7 @@ export async function buildBlock(survey, terrain) {
   const k = cv.width / w, T = p => [(p[0] - x0) * k, (y1 - p[1]) * k], trace = (pts, close) => { c.beginPath(); pts.map(T).forEach((p, i) => i ? c.lineTo(...p) : c.moveTo(...p)); if (close) c.closePath(); };
   const line = (pts, col, m, dash = [], close) => { trace(pts, close); c.setLineDash(dash.map(d => d * k)); c.strokeStyle = col; c.lineWidth = m * k; c.stroke(); c.setLineDash([]); };
   c.lineJoin = 'round';
-  if (survey.ground === 'grass') { trace(ring, true); c.fillStyle = pic ? 'rgba(120,175,75,.38)' : '#9bc56b'; c.fill(); }
+  all.forEach((p, i) => { if (p.sc.ground === 'grass') { trace(rings[i], true); c.fillStyle = pic ? 'rgba(120,175,75,.38)' : '#9bc56b'; c.fill(); } });
   const flat = { lawn: 'rgba(120,185,70,.75)', garden: 'rgba(95,150,70,.6)', pond: '#4a9fd0' }, slab = { pool: '#49b4e0', parking: '#8d9399', court: '#4f9a6a', play: '#d9b46a', crop: '#7a9a45' };
   objs.forEach(o => {
     const t = o.f.type; if (o.t.geom === 'poly' && flat[t]) { trace(o.pts.map(at), true); c.fillStyle = flat[t]; c.fill(); line(o.pts.map(at), 'rgba(40,70,40,.7)', span * .0016, [], true); }
@@ -88,13 +114,16 @@ export async function buildBlock(survey, terrain) {
     else if (t === 'trench' || t === 'stream') { line(q, '#6b4d2c', m * 1.6); line(q, '#46b0ee', m); } else if (t === 'steps') { line(q, '#e4e7ea', m * 1.2); c.lineCap = 'butt'; line(q, '#59626b', m * 1.2, [span * .0018, span * .0035]); }
     else if (t === 'bund') { c.globalAlpha = .55; line(q, '#8d6433', Math.max(o.wide * 1.5, cell * 2.6)); c.globalAlpha = .7; line(q, '#dcb77e', Math.max(o.wide * .7, cell)); c.globalAlpha = 1; }
     else if (['wall', 'fence', 'culvert'].includes(t)) line(q, t === 'wall' ? '#8f4a30' : '#3a4149', span * .003); });
-  c.lineCap = 'round'; line(ring, 'rgba(255,255,255,.9)', span * .0095, [], true); line(ring, '#e01818', span * .006, [], true);
+  c.lineCap = 'round'; rings.forEach(q => { line(q, 'rgba(255,255,255,.9)', span * .0095, [], true); line(q, '#e01818', span * .006, [], true); });
 
   // Names on poles, pins on the corners
-  const names = [...nextTo(survey, false).map(g => { const p = g.at ? at(g.at) : (() => { const q = sideLine(g.sides, st).map(at); let L = 0; const run = q.map((p, i) => (L += i ? Math.hypot(p[0] - q[i - 1][0], p[1] - q[i - 1][1]) : 0)), i = Math.max(1, run.findIndex(v => v >= L / 2)), t = (L / 2 - run[i - 1]) / ((run[i] - run[i - 1]) || 1), f = facing(g.sides, st) * Math.PI / 180; return [q[i - 1][0] + (q[i][0] - q[i - 1][0]) * t + Math.sin(f) * pad * .55, q[i - 1][1] + (q[i][1] - q[i - 1][1]) * t + Math.cos(f) * pad * .55]; })(); return { p, text: nextName(g.e) }; }),
+  const seen = new Set(), names = [...all.flatMap(({ sc }) => { const st = sc.stations; return nextTo(sc, false).filter(g => !parts || g.e?.kind !== 'same').map(g => { const p = g.at ? at(g.at) : (() => { const q = sideLine(g.sides, st).map(at); let L = 0; const run = q.map((p, i) => (L += i ? Math.hypot(p[0] - q[i - 1][0], p[1] - q[i - 1][1]) : 0)), i = Math.max(1, run.findIndex(v => v >= L / 2)), t = (L / 2 - run[i - 1]) / ((run[i] - run[i - 1]) || 1), f = facing(g.sides, st) * Math.PI / 180; return [q[i - 1][0] + (q[i][0] - q[i - 1][0]) * t + Math.sin(f) * pad * .55, q[i - 1][1] + (q[i][1] - q[i - 1][1]) * t + Math.cos(f) * pad * .55]; })(); return { p, text: nextName(g.e) }; }); }).filter(n => !parts || !seen.has(n.text) && seen.add(n.text)),
+    ...(parts || []).map((p, i) => ({ p: at(p.mid), text: p.label, own: true, main: true })),
     ...objs.filter(o => o.building || ['pool', 'well', 'pond', 'temple'].includes(o.f.type)).map(o => ({ p: o.c ? at(o.c) : at(o.pts[0]), text: o.name, own: true }))]
     .filter(n => n.p[0] > x0 && n.p[0] < x0 + w && n.p[1] < y1 && n.p[1] > y1 - h);
-  return { nx, ny, cell, x0, y1, w, h, cx, cy, span, base, edge, low, zmin, zmax, photo: cv, hasPhoto: !!pic, objs, at, names, pins: st.filter(p => !p.curve).map(p => ({ id: p.id, p: at(p) })) };
+  // A joined land is first seen from its low side, looking up to the high blocks
+  const hs = (parts || []).filter(p => p.level != null).sort((a, b) => a.level - b.level), [p0, p1] = [hs[0], hs.at(-1)].map(p => p && at(p.mid)), view = hs.length > 1 && hs.at(-1).level > hs[0].level ? { az: Math.atan2(p1[0] - p0[0], p1[1] - p0[1]) * 180 / Math.PI + 28, el: 34 } : {};
+  return { view, nx, ny, cell, x0, y1, w, h, cx, cy, span, base, edge, low, zmin, zmax, photo: cv, hasPhoto: !!pic, objs, at, names, pins: (parts ? [] : st).filter(p => !p.curve).map(p => ({ id: p.id, p: at(p) })) };
 }
 // The height scale that shows this land best, and how much more a low field edge needs so that it can be seen
 export const bestScale = B => [1, 2, 3, 5].find(e => (B.zmax - B.zmin) * e > B.span * .11) || 5;
@@ -107,7 +136,7 @@ function meshOf(B, ex) {
   const S = 12, V = new Float32Array(nx * ny * S), I = new Uint32Array((nx - 1) * (ny - 1) * 6); let n = 0;
   for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
     const l = j * nx + i, gx = (Z[j * nx + Math.min(nx - 1, i + 1)] - Z[j * nx + Math.max(0, i - 1)]) / (2 * cell), gy = (Z[Math.max(0, j - 1) * nx + i] - Z[Math.min(ny - 1, j + 1) * nx + i]) / (2 * cell), m = Math.hypot(gx, gy, 1);
-    V.set([x0 + i * cell - cx, y1 - j * cell - cy, Z[l], -gx / m, -gy / m, 1 / m, 1, 1, 1, 1, i / (nx - 1), j / (ny - 1)], l * S);
+    V.set([x0 + i * cell - cx, y1 - j * cell - cy, Z[l], -gx / m, -gy / m, 1 / m, 1, 1 - Math.min(1, Math.abs(B.edge[l]) * 12), 1, 1, i / (nx - 1), j / (ny - 1)], l * S);
     if (i < nx - 1 && j < ny - 1) { I.set([l, l + nx, l + 1, l + 1, l + nx, l + nx + 1], n); n += 6; }
   }
   const zAt = (x, y) => { const u = Math.max(0, Math.min(nx - 1.001, (x + cx - x0) / cell)), v = Math.max(0, Math.min(ny - 1.001, (y1 - y - cy) / cell)), i = u | 0, j = v | 0, a = u - i, b = v - j, l = j * nx + i; return (Z[l] * (1 - a) + Z[l + 1] * a) * (1 - b) + (Z[l + nx] * (1 - a) + Z[l + nx + 1] * a) * b; };
@@ -127,6 +156,16 @@ function meshOf(B, ex) {
   const up = Math.min(1.6, Math.max(1, ex * .6));
   B.objs.forEach(o => {
     const t = o.f.type;
+    if (o.flight) {                                            // treads one above the other, each a block of stone
+      const { q, run, L, za, zb, half } = o.flight, H = v => (v - B.zmin) * ex, n = Math.max(4, Math.min(60, Math.floor(L / (B.span * .0045)) || 4, o.f.n || Math.round(Math.abs(zb - za) / .17) || 12));
+      const on = s => { let k = 1; while (k < q.length - 1 && run[k] < s) k++; const f = (s - run[k - 1]) / ((run[k] - run[k - 1]) || 1), dx = q[k][0] - q[k - 1][0], dy = q[k][1] - q[k - 1][1], m = Math.hypot(dx, dy) || 1; return [q[k - 1][0] + dx * f - cx, q[k - 1][1] + dy * f - cy, dx / m, dy / m]; };
+      for (let i = 0; i < n; i++) {
+        const a = on(L * i / n), b = on(L * (i + 1) / n), up = Math.max(H(za + (zb - za) * i / n), H(za + (zb - za) * (i + 1) / n)) + B.span * .0012, dn = up - Math.abs(H(zb) - H(za)) / n - B.span * .006, P = (e, s, z) => [e[0] - e[3] * half * s, e[1] + e[2] * half * s, z], top = hex(i % 2 ? '#f3f1ea' : '#d5d1c6'), side = hex('#a39c8c');
+        const [A, Q, R, S] = [P(a, 1, up), P(a, -1, up), P(b, -1, up), P(b, 1, up)], low = v => [v[0], v[1], dn];
+        quad(A, Q, R, S, top); [[A, Q], [Q, R], [R, S], [S, A]].forEach(([u, v]) => quad(low(u), low(v), v, u, side));
+      }
+      return;
+    }
     if (o.ring && !['pool', 'parking', 'court', 'play', 'crop', 'septic'].includes(t)) {
       const q = o.ring.map(B.at).map(p => [p[0] - cx, p[1] - cy]), g = q.map(p => zAt(...p)), floor = Math.min(...g) - .3, tall = { hotel: 9, hall: 5.5, temple: 4, tank: 2, toilet: 2.3 }[t] || 3, top = Math.max(...g) + tall * up, n = q.length;
       const area = q.reduce((s, p, i) => s + p[0] * q[(i + 1) % n][1] - q[(i + 1) % n][0] * p[1], 0); if (area < 0) q.reverse();
@@ -174,14 +213,14 @@ void main(){
     vec3 a=vec3(.62,.29,.13), b=vec3(.86,.75,.58), col=mix(vec3(.36,.22,.12),a,smoothstep(.02,.07,d)); col=mix(col,b,smoothstep(.24,.34,d)); col=mix(col,vec3(.74,.48,.28),smoothstep(.5,.57,d)*.8); col=mix(col,b*.95,smoothstep(.62,.68,d)*.7); col=mix(col,a*1.04,smoothstep(.78,.86,d));
     col*=.84+.2*f+.12*g; col=mix(col,vec3(.72,.69,.64),step(.83,g)*smoothstep(.55,.9,d)*.7); float s=.78+.22*abs(N.y)+.06*N.x; gl_FragColor=vec4(col*s,1.); return; }
   vec3 m=normalize(N); float k=dot(m,L); if(C.a<.5) k=abs(k)*.4+max(k,0.)*.6;
-  if(C.a>.5){ vec3 t=texture2D(T,U).rgb; float flatk=L.z; float s=clamp(1.+(k-flatk)*1.15,.58,1.5); t=mix(vec3(dot(t,vec3(.3,.59,.11))),t,1.18)*1.08; gl_FragColor=vec4(t*s,1.); return; }
+  if(C.a>.5){ vec3 t=texture2D(T,U).rgb; float flatk=L.z; float s=clamp(1.+(k-flatk)*1.15,.58,1.5); t=mix(vec3(dot(t,vec3(.3,.59,.11))),t,1.18)*1.08; t=mix(t,vec3(.60,.41,.25)*(.86+.28*ns(U*vec2(260.,260.))),smoothstep(.10,.30,1.-m.z)*.72*C.g); gl_FragColor=vec4(t*s,1.); return; }
   gl_FragColor=vec4(C.rgb*(.5+.62*k),1.); }`;
 const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c * 4 + r] += a[k * 4 + r] * b[c * 4 + k]; return o; };
 
 export function createBlock(canvas, B, opts = {}) {
   const glc = document.createElement('canvas'), gl = glc.getContext('webgl2', { antialias: true, alpha: true, premultipliedAlpha: false }) || glc.getContext('webgl', { antialias: true, alpha: true, premultipliedAlpha: false });
   if (!gl || (!(window.WebGL2RenderingContext && gl instanceof WebGL2RenderingContext) && !gl.getExtension('OES_element_index_uint'))) throw new Error('no 3D');
-  const S = { az: opts.az ?? 24, el: opts.el ?? 32, zoom: 1, ex: opts.ex ?? bestScale(B) }; let M, dead = false;
+  const S = { az: opts.az ?? B.view.az ?? 24, el: opts.el ?? B.view.el ?? 32, zoom: 1, ox: 0, oy: 0, ex: opts.ex ?? bestScale(B) }; let M, dead = false;
   const sh = (t, src) => { const s = gl.createShader(t); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) || 'shader'); return s; };
   const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, FS)); ['p', 'n', 'c', 'u'].forEach((a, i) => gl.bindAttribLocation(pr, i, a)); gl.linkProgram(pr); if (!gl.getProgramParameter(pr, gl.LINK_STATUS)) throw new Error('shader'); gl.useProgram(pr);
   const bufs = { V: gl.createBuffer(), I: gl.createBuffer(), solid: gl.createBuffer(), shade: gl.createBuffer() }, uM = gl.getUniformLocation(pr, 'M'), uL = gl.getUniformLocation(pr, 'L');
@@ -199,7 +238,7 @@ export function createBlock(canvas, B, opts = {}) {
     const dist = Math.max(...box.map(q => Math.max(Math.abs(q[0]) * f / asp / .95, Math.abs(q[1]) * f / .88) + q[2])) / S.zoom, near = Math.max(dist - rad * 1.6, dist * .02), farr = dist * 4 + rad * 2;
     // x right, y up on screen, z towards the eye
     const X = [ca, -sa, 0], Y = [sa * se, ca * se, ce], Q = [-sa * ce, -ca * ce, se], view = new Float32Array([X[0], Y[0], Q[0], 0, X[1], Y[1], Q[1], 0, X[2], Y[2], Q[2], 0, -mid * X[2], -mid * Y[2], -mid * Q[2] - dist, 1]);
-    const proj = new Float32Array([f / asp, 0, 0, 0, 0, f, 0, 0, 0, 0, (farr + near) / (near - farr), -1, 0, 0, 2 * farr * near / (near - farr), 0]), PV = mul(proj, view);
+    const proj = new Float32Array([f / asp, 0, 0, 0, 0, f, 0, 0, -S.ox, -S.oy, (farr + near) / (near - farr), -1, 0, 0, 2 * farr * near / (near - farr), 0]), PV = mul(proj, view);
     const sun = [X[0] * -.62 + Y[0] * .2 + Q[0] * .1, X[1] * -.62 + Y[1] * .2 + Q[1] * .1, .62], sl = Math.hypot(...sun);       // light from the upper left of the viewer, low enough to show small edges
     gl.viewport(0, 0, pw, ph); gl.clearColor(1, 1, 1, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.enable(gl.DEPTH_TEST); gl.useProgram(pr); gl.uniformMatrix4fv(uM, false, PV); gl.uniform3f(uL, ...sun.map(v => v / sl));
     gl.enable(gl.BLEND); gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); use(bufs.shade); gl.drawArrays(gl.TRIANGLES, 0, M.count[2]); gl.depthMask(true); gl.disable(gl.BLEND);
@@ -209,26 +248,28 @@ export function createBlock(canvas, B, opts = {}) {
     label(c, u, px, W, H); compass(c, W, u, px);
   }
   function label(c, u, px, W, H) {
-    const placed = []; c.lineJoin = 'round'; c.textBaseline = 'middle'; c.textAlign = 'center';
+    const placed = [[W - 44 * u, 0, W, 46 * u]]; c.lineJoin = 'round'; c.textBaseline = 'middle'; c.textAlign = 'center';
     B.pins.map(p => ({ ...p, q: px(p.p) })).sort((a, b) => b.q[2] - a.q[2]).forEach(({ id, q: [x, y] }) => { const r = 7.5 * u; c.fillStyle = '#d8201a'; c.strokeStyle = '#7d0c08'; c.lineWidth = .8 * u; c.beginPath(); c.moveTo(x, y); c.quadraticCurveTo(x - r * .3, y - r, x - r * .92, y - r * 1.75); c.arc(x, y - r * 2.1, r, Math.PI - .35, .35); c.quadraticCurveTo(x + r * .3, y - r, x, y); c.closePath(); c.fill(); c.stroke(); c.fillStyle = '#fff'; c.beginPath(); c.arc(x, y - r * 2.1, r * .7, 0, 7); c.fill(); c.fillStyle = '#7d0c08'; c.font = `700 ${(id.length > 1 ? 7.5 : 9.5) * u}px Arial, sans-serif`; c.fillText(id, x, y - r * 2.05); placed.push([x - r, y - r * 3.1, x + r, y]); });
     c.font = `600 ${10.5 * u}px Arial, sans-serif`;
-    B.names.map(n => ({ ...n, q: px(n.p) })).sort((a, b) => a.q[1] - b.q[1]).forEach(n => {
-      const t = n.text.length > 24 ? n.text.slice(0, 23) + '…' : n.text, tw = c.measureText(t).width + 9 * u, th = 15 * u; let [x, y] = n.q; const xx = Math.max(tw / 2 + 2, Math.min(W - tw / 2 - 2, x)); let rise = 26 * u, box;
+    B.names.map(n => ({ ...n, q: px(n.p) })).filter(n => n.q[0] > 0 && n.q[0] < W && n.q[1] > 0 && n.q[1] < H).sort((a, b) => a.q[1] - b.q[1]).forEach(n => {
+      const t = n.text.length > (n.main ? 44 : 24) ? n.text.slice(0, n.main ? 43 : 23) + '…' : n.text, tw = c.measureText(t).width + 9 * u, th = 15 * u; let [x, y] = n.q; const xx = Math.max(tw / 2 + 2, Math.min(W - tw / 2 - 2, x)); let rise = (n.main ? 38 : 26) * u, box;
       for (let k = 0; k < 9; k++, rise += 13 * u) { box = [xx - tw / 2, y - rise - th, xx + tw / 2, y - rise]; if (!placed.some(b => b[0] < box[2] && b[2] > box[0] && b[1] < box[3] && b[3] > box[1])) break; }
       if (box[1] < 2) { box[1] = 2; box[3] = 2 + th; } placed.push(box);
       c.strokeStyle = '#8f8a80'; c.lineWidth = 1.1 * u; c.beginPath(); c.moveTo(x, y); c.lineTo(Math.max(box[0] + 3, Math.min(box[2] - 3, x)), box[3]); c.stroke(); c.fillStyle = '#8f8a80'; c.beginPath(); c.arc(x, y, 1.8 * u, 0, 7); c.fill();
-      c.fillStyle = n.own ? 'rgba(255,255,255,.95)' : 'rgba(205,201,188,.96)'; c.fillRect(box[0], box[1], tw, th); c.strokeStyle = '#a7a295'; c.lineWidth = .6 * u; c.strokeRect(box[0], box[1], tw, th); c.fillStyle = '#26241f'; c.fillText(t, xx, box[1] + th / 2 + .5); });
+      c.fillStyle = n.main ? '#1b2a41' : n.own ? 'rgba(255,255,255,.95)' : 'rgba(205,201,188,.96)'; c.fillRect(box[0], box[1], tw, th); c.strokeStyle = '#a7a295'; c.lineWidth = .6 * u; c.strokeRect(box[0], box[1], tw, th); c.fillStyle = n.main ? '#fff' : '#26241f'; c.fillText(t, xx, box[1] + th / 2 + .5); });
   }
   function compass(c, W, u, px) { const a = px([B.cx, B.cy]), b = px([B.cx, B.cy + B.h * .2]), g = Math.atan2(b[0] - a[0], a[1] - b[1]); c.save(); c.translate(W - 24 * u, 26 * u); c.fillStyle = 'rgba(255,255,255,.88)'; c.beginPath(); c.arc(0, 0, 17 * u, 0, 7); c.fill(); c.strokeStyle = '#1b2a41'; c.lineWidth = u; c.stroke(); c.rotate(g); c.fillStyle = '#c4201a'; c.beginPath(); c.moveTo(0, -8 * u); c.lineTo(4.5 * u, 8 * u); c.lineTo(0, 5 * u); c.lineTo(-4.5 * u, 8 * u); c.closePath(); c.fill(); c.font = `700 ${8 * u}px Arial, sans-serif`; c.fillStyle = '#1b2a41'; c.textAlign = 'center'; c.fillText('N', 0, -11.5 * u); c.restore(); }
 
   let wait = 0; const soon = () => { if (!wait) wait = requestAnimationFrame(() => { wait = 0; draw(); }); };
   if (opts.touch !== false) {
-    const on = new Map(); let was = null; const look = () => { const p = [...on.values()]; return p.length > 1 ? { d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y) } : p[0] && { ...p[0] }; };
+    const on = new Map(); let was = null; const look = () => { const p = [...on.values()]; return p.length > 1 ? { d: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y), x: (p[0].x + p[1].x) / 2, y: (p[0].y + p[1].y) / 2 } : p[0] && { ...p[0] }; };
+    // Zoom keeps the spot under the fingers (or the mouse) where it is, and two fingers also move the picture
+    const near = (by, from, to) => { const r = canvas.getBoundingClientRect(), n = p => [(p.x - r.left) / r.width * 2 - 1, 1 - (p.y - r.top) / r.height * 2], [ax, ay] = n(from), [bx, by2] = n(to), z = Math.max(.7, Math.min(12, S.zoom * by)), k = z / S.zoom, m = Math.max(0, z - .6) * 1.2, c = v => Math.max(-m, Math.min(m, v)); S.zoom = z; S.ox = c(bx - (ax - S.ox) * k); S.oy = c(by2 - (ay - S.oy) * k); if (z < 1) S.ox = S.oy = 0; };
     canvas.style.touchAction = 'none';
     canvas.onpointerdown = e => { on.set(e.pointerId, { x: e.clientX, y: e.clientY }); try { canvas.setPointerCapture(e.pointerId); } catch {} was = look(); };
-    canvas.onpointermove = e => { if (!on.has(e.pointerId)) return; on.set(e.pointerId, { x: e.clientX, y: e.clientY }); const n = look(); if (n.d && was?.d) S.zoom = Math.max(.7, Math.min(6, S.zoom * n.d / was.d)); else if (!n.d && was && !was.d) { S.az = (S.az + (n.x - was.x) * .4) % 360; S.el = Math.max(8, Math.min(88, S.el + (n.y - was.y) * .3)); } was = n; soon(); };
+    canvas.onpointermove = e => { if (!on.has(e.pointerId)) return; on.set(e.pointerId, { x: e.clientX, y: e.clientY }); const n = look(); if (n.d && was?.d) near(n.d / was.d, was, n); else if (!n.d && was && !was.d) { S.az = (S.az + (n.x - was.x) * .4) % 360; S.el = Math.max(8, Math.min(88, S.el + (n.y - was.y) * .3)); } was = n; soon(); };
     canvas.onpointerup = canvas.onpointercancel = e => { on.delete(e.pointerId); was = look() || null; };
-    canvas.onwheel = e => { e.preventDefault(); S.zoom = Math.max(.7, Math.min(6, S.zoom * Math.exp(-e.deltaY * .0015))); soon(); };
+    canvas.onwheel = e => { e.preventDefault(); const p = { x: e.clientX, y: e.clientY }; near(Math.exp(-e.deltaY * .0015), p, p); soon(); };
   }
   load(); draw();
   return { draw, state: S, scale: ex => { S.ex = ex; load(); draw(); }, free: () => { dead = true; gl.getExtension('WEBGL_lose_context')?.loseContext(); } };

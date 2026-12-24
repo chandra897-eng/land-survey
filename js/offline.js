@@ -10,6 +10,15 @@ export const MIN_ZOOM = 12;
 export const DEM_ZOOMS = [10, 14];
 const MAX_TILES = 12000;
 
+// Downloads a map tile. On the first visit the offline helper takes over while the page loads and can cut a download off, so it is tried again.
+export async function fetchTile(url) {
+  for (let i = 0; ; i++) {
+    let r = null; try { r = await fetch(url, { mode: 'cors' }); } catch (e) { if (i > 2 || !navigator.onLine) throw e; }
+    if (r && (r.ok || i > 2 || !navigator.onLine || (r.status < 500 && r.status !== 429))) return r;
+    await new Promise(ok => setTimeout(ok, 500 * (i + 1)));
+  }
+}
+
 export const lon2x = (lon, z) => Math.floor((lon + 180) / 360 * 2 ** z);
 export const lat2y = (lat, z) => {
   const r = lat * Math.PI / 180;
