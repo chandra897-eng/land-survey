@@ -85,6 +85,8 @@ Open the finished survey → **Add to the plan**. Choose a house, temple, washro
   what it is. The picture takes the size, direction and shape you marked. Tap it later to change the type or type exact tape sizes.
 - **Place here:** move the map under the crosshair. **Use GPS:** stand there for 10 seconds.
   **Tape from 2 corners:** measure from two boundary corners. This is the most exact way for small buildings.
+- **A tree that is not in the list:** choose **Other tree** and type its name, for example "Curry leaf tree". The app gives each new
+  name a picture of its own (20 are kept ready), and the same name always gets the same picture, also on your other surveys.
 - Then enter the size, the way the front faces, and a name. For a slope, enter the height drop to get the gradient.
 - Objects appear on the plan (with an enlarged second sheet when it helps), in a numbered schedule, and in all exports.
 

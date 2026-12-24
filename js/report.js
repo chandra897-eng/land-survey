@@ -1,7 +1,7 @@
 // Survey report: A4 boundary plan (SVG, drawn to scale on the UTM grid) + coordinate & line schedules.
 import { offsetLatLon, AREA_UNITS, FT, fmtBearing, fmtAngle, fmtLatLonDMS, fmtNum, toUTM, quickDist, ACC_TO_SIGMA, SIGMA_TO_R95, dms, outline } from './geo.js';
 import { letter, describe, isInside } from './features.js';
-import { TYPES, LINE_W, drawSymbol, iconSVG, lineSVG, areaSVG, groundSVG } from './symbols.js';
+import { LINE_W, drawSymbol, iconSVG, lineSVG, areaSVG, groundSVG, lookOf, treeKey } from './symbols.js';
 import { nextTo, nextName, nextNo, sideLine, fourSides, sideWords } from './beside.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -153,7 +153,7 @@ function planSVG(survey, P, terrain, cfg, Ad, detail, band = 0) {         // det
       const r = o.ring.map(xy), a = (f.rot ?? 180) * Math.PI / 180, q = xy(offsetLatLon(o.c.lat, o.c.lon, Math.sin(a) * 10, Math.cos(a) * 10)); rot = Math.atan2(c[0] - q[0], q[1] - c[1]) * 180 / Math.PI;      // the way its front faces
       hw = Math.max(...r.map(p => Math.abs(p[0] - c[0]))) * g; hh = Math.max(...r.map(p => Math.abs(p[1] - c[1]))) * g;
     }
-    s += `<g transform="translate(${c[0].toFixed(3)} ${c[1].toFixed(3)}) rotate(${rot.toFixed(2)}) scale(${(k * g).toFixed(5)})">${drawSymbol(f.type, o.w, o.l, f.shape)}</g>`;
+    s += `<g transform="translate(${c[0].toFixed(3)} ${c[1].toFixed(3)}) rotate(${rot.toFixed(2)}) scale(${(k * g).toFixed(5)})">${drawSymbol(lookOf(f), o.w, o.l, f.shape)}</g>`;
     boxes.push([c[0] - hw, c[1] - hh, c[0] + hw, c[1] + hh]);
     names.push({ no, o, x: c[0], y: c[1], hw, hh });
   });
@@ -188,12 +188,12 @@ function planSVG(survey, P, terrain, cfg, Ad, detail, band = 0) {         // det
     const box = [x - w / 2, y - h / 2, x + w / 2, y + h / 2]; boxes.push(box); byHand.set(g.a, { x, y, box }); });
   // The legend explains every line and picture that is on this sheet: [drawing at the left end of its row, words]
   const line = (col, w, x = '') => (a, y) => `<line x1="${a}" y1="${y}" x2="${a + 7}" y2="${y}" stroke="${col}" stroke-width="${w}" ${x}/>`, on = ([x, y]) => x > draw.x && x < draw.x + draw.w && y > draw.y && y < draw.y + draw.h, kinds = new Map();
-  objs.forEach(o => { const q = o.pts ? o.pts.map(xy) : [xy(o.c)], seen = q.some(on) || q.slice(1).some((b, i) => { for (let t = .1; t < 1; t += .1) if (on([q[i][0] + (b[0] - q[i][0]) * t, q[i][1] + (b[1] - q[i][1]) * t])) return true; }); if (seen) kinds.set(o.f.type, (kinds.get(o.f.type) || 0) + 1); });
+  objs.forEach(o => { const q = o.pts ? o.pts.map(xy) : [xy(o.c)], seen = q.some(on) || q.slice(1).some((b, i) => { for (let t = .1; t < 1; t += .1) if (on([q[i][0] + (b[0] - q[i][0]) * t, q[i][1] + (b[1] - q[i][1]) * t])) return true; }); if (!seen) return; const pic = lookOf(o.f), id = o.f.look >= 0 ? pic + treeKey(o.f.name) : pic, was = kinds.get(id); if (was) was.n++; else kinds.set(id, { pic, n: 1, name: o.f.look >= 0 ? o.f.name : o.t.name }); });
   const key = [[line('#c00000', .55), both ? 'Corrected boundary' : 'Surveyed boundary'], [(a, y) => `<circle cx="${a + 3.5}" cy="${y}" r="0.9" fill="#fff" stroke="#c00000" stroke-width="0.35"/>`, work ? 'GNSS station (averaged)' : 'Boundary corner'],
     ...(both ? [[line('#6b7785', .3, 'stroke-dasharray="1.2 0.8"'), 'As measured (GPS only)']] : []),
     ...(work || terrain?.contours ? [[terrain?.contours ? line('#a0642b', .3) : () => '', terrain?.contours ? `Contour (${terrain.contours.interval} m, DEM)` : 'Contours not available']] : []),
     ...(survey.ground === 'grass' ? [[(a, y) => groundSVG([[a, y - 1.5], [a + 7, y - 1.5], [a + 7, y + 1.5], [a, y + 1.5]], .7), 'Grass']] : []),
-    ...[...kinds].map(([t, n]) => [(a, y) => `<g transform="translate(${(a + 3.5).toFixed(2)} ${y.toFixed(2)}) scale(.037)">${iconSVG(t).replace(/^<svg[^>]*>|<\/svg>$/g, '')}</g>`, truncate(TYPES[t].name, 24) + (n > 1 ? ` (${n})` : '')]),
+    ...[...kinds.values()].map(({ pic, n, name }) => [(a, y) => `<g transform="translate(${(a + 3.5).toFixed(2)} ${y.toFixed(2)}) scale(.037)">${iconSVG(pic).replace(/^<svg[^>]*>|<\/svg>$/g, '')}</g>`, truncate(name, 24) + (n > 1 ? ` (${n})` : '')]),
     ...(kinds.size ? [[(a, y) => `<text x="${a + 3.5}" y="${(y + .62).toFixed(2)}" font-weight="600" text-anchor="middle">1, 2, 3</text>`, 'Number in object schedule']] : []),
     ...(dims ? [[(a, y) => `<path d="M${a} ${y}H${a + 7}M${a + 1.1} ${y - .45}L${a} ${y}L${a + 1.1} ${y + .45}M${a + 5.9} ${y - .45}L${a + 7} ${y}L${a + 5.9} ${y + .45}" fill="none" stroke="#7a1070" stroke-width="0.22"/>`, 'Taped distance to boundary']] : [])];
   const northBox = [draw.x + draw.w - 21, draw.y, draw.x + draw.w, draw.y + 31];
@@ -574,7 +574,7 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
     const roof = objs.filter(o => o.building);
     h += `<h3>${sec++}. Objects on the plan</h3>
     <table class="tbl objs"><thead><tr><th>No.</th><th></th><th>Object</th><th>Size</th><th>Nearest boundary</th><th>Position from</th></tr></thead><tbody>
-    ${objs.map((o, i) => `<tr><td class="c b">${i + 1}</td><td class="c">${iconSVG(o.f.type, 22)}</td><td><b>${esc(o.name)}</b>${o.f.name ? `<small>${esc(o.t.name)}</small>` : ''}</td><td>${size(o)}</td>
+    ${objs.map((o, i) => `<tr><td class="c b">${i + 1}</td><td class="c">${iconSVG(lookOf(o.f), 22)}</td><td><b>${esc(o.name)}</b>${o.f.name && !(o.f.look >= 0) ? `<small>${esc(o.t.name)}</small>` : ''}</td><td>${size(o)}</td>
       <td>${o.set ? `${ftin(o.set.d)}<small>to side ${esc(o.set.side)}${o.set.inside || f0(o) ? '' : ', outside or crossing'}</small>` : o.side ? `On side ${esc(o.side)}<small>${ftin(o.f.on.at)} from ${esc(o.f.on.a)}</small>` : o.along ? `Beside ${esc(o.along)}<small>${{ out: 'outside the boundary', in: 'inside the boundary', on: 'on the boundary line' }[o.f.along.where]}</small>` : o.meets ? `Meets side ${esc(o.meets)}<small>${ftin(o.f.meet.at)} from ${esc(o.f.meet.a)}</small>` : o.f.of ? 'On the path' : '—'}</td><td>${o.side ? 'Tape along the side' : o.along ? 'The boundary' : o.f.of && o.f.src === 'tape' ? 'Tape along the path' : o.f.src === 'walk' ? `Walked with GNSS${work && o.f.acc ? `, ±${fmtNum(o.f.acc, 1)} m` : ''}` : o.pts && !o.gaps ? (work ? 'Points marked on the map' : 'Site image') : how(o.f, o.gaps)}</td></tr>`).join('')}
     ${roof.length ? `<tr class="b"><td colspan="3" class="r">Ground covered by buildings</td><td colspan="3" class="l">${fmtNum(roof.reduce((a, o) => a + o.area, 0) / FT ** 2, 0)} sq ft (${fmtNum(roof.reduce((a, o) => a + o.area, 0), 1)} m²), ${(roof.reduce((a, o) => a + o.area, 0) / P.area * 100).toFixed(1)}% of the plot</td></tr>` : ''}</tbody></table>
     <p class="note">Buildings and tree spreads are drawn to scale; objects too small to see at 1:${denom.toLocaleString()} are enlarged. ${sheet2 ? `The site detail plan shows them at 1:${sheet2.denom.toLocaleString()}. ` : ''}${sheetWay ? `The land and access plan shows the whole way at 1:${sheetWay.denom.toLocaleString()}. ` : ''}The black mark on a building is its front. Sizes are as entered by tape, or taken from the marked corners where stated.${work ? ' Positions from GPS or the satellite image can be out by several metres, so distances to the boundary are only as good as the position; taped positions are the most exact.' : objs.some(o => !o.f.tie) ? ' Positions not taken by tape are approximate.' : ''}</p>`;

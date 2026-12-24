@@ -38,9 +38,10 @@ export const TYPES = {
   neem:    { cat: 'tree', geom: 'round', name: 'Neem tree', d: 8 },
   teak:    { cat: 'tree', geom: 'round', name: 'Teak tree', d: 5 },
   cashew:  { cat: 'tree', geom: 'round', name: 'Cashew tree', d: 7 },
+  ficus:   { cat: 'tree', geom: 'round', name: 'Ficus tree', d: 10 },
   coffee:  { cat: 'tree', geom: 'round', name: 'Coffee plant', d: 1.8 },
   pepper:  { cat: 'tree', geom: 'round', name: 'Pepper vine', d: 1.5 },
-  tree:    { cat: 'tree', geom: 'round', name: 'Other tree', d: 6 },
+  tree:    { cat: 'tree', geom: 'round', name: 'Other tree', d: 5 },
   shrub:   { cat: 'tree', geom: 'round', name: 'Shrub or plant', d: 1.5 },
   flower:  { cat: 'tree', geom: 'round', name: 'Flower plant', d: 1.2 },
   crop:    { cat: 'tree', geom: 'rect', name: 'Vegetable bed', w: 6.096, l: 6.096 },
@@ -186,11 +187,59 @@ const ROUND = {
   neem: () => canopy(['#3c7a45', '#5a9a58', '#86bb74', '#234d2a'], 15) + '<circle r="3.4" fill="#5d4526"/>',
   teak: () => canopy(['#5b8f3a', '#7dad4c', '#a4cc6a', '#38601f'], 6) + '<circle r="4" fill="#8a6a3c"/>',
   cashew: () => canopy(['#4d8a3c', '#6aa64b', '#93c468', '#2d5a22'], 11) + ring(7, 27, (x, y, g) => `<path transform="translate(${n2(x)} ${n2(y)}) rotate(${n2(g)})" d="M-4 -5Q6 -5 5 5Q-6 5 -4 -5Z" fill="#e4572e" stroke="#8c2c12" stroke-width="1"/>`, .3),
+  ficus: () => canopy(['#1f5a3a', '#2f7a4c', '#4d9a63', '#103822'], 17) + ring(12, 36, (x, y) => `<circle cx="${n2(x)}" cy="${n2(y)}" r="2.6" fill="#c9a26a" stroke="#5d3c10" stroke-width=".9"/>`) + ring(7, 0, (x, y, g) => `<path d="M5 0Q13 -4 21 0" transform="rotate(${n2(g)})" fill="none" stroke="#8a6a3c" stroke-width="2.6" stroke-linecap="round"/>`) + '<circle r="6.5" fill="#8a6a3c" stroke="#4a3010" stroke-width="1.2"/>',
   coffee: () => canopy(['#2f6b3a', '#478a4a', '#6cab60', '#1d4526'], 9) + ring(9, 24, (x, y) => `<circle cx="${n2(x)}" cy="${n2(y)}" r="3.4" fill="#c62f2f" stroke="#7a1414" stroke-width=".8"/>`, .2),
   pepper: () => canopy(['#3a7d4d', '#559a5f', '#7dbb7a', '#22502f'], 7) + ring(6, 22, (x, y, g) => `<ellipse cx="${n2(x)}" cy="${n2(y)}" rx="7" ry="2.4" transform="rotate(${n2(g)} ${n2(x)} ${n2(y)})" fill="#a9c94a" stroke="#4a6414" stroke-width=".8"/>`, .4),
   bore: () => '<circle r="46" fill="#fff" stroke="#1d5f92" stroke-width="7"/><circle r="22" fill="#2b7fc2"/><path d="M-46 0H46M0 -46V46" stroke="#1d5f92" stroke-width="5"/>',
   pole: () => '<circle r="46" fill="#fff" stroke="#14202e" stroke-width="6"/><path d="M8 -32L-18 6H0L-8 32L18 -6H0Z" fill="#e0a100" stroke="#14202e" stroke-width="3" stroke-linejoin="round"/>',
 };
+// ---- Pictures kept ready for trees the user names. Not shown in any menu: a new name takes the next free one. ----
+const dots = (n, r, z, f, st, ph = 0) => ring(n, r, (x, y) => `<circle cx="${n2(x)}" cy="${n2(y)}" r="${z}" fill="${f}" stroke="${st}" stroke-width="1"/>`, ph);
+const leaves = (n, d, a, b, st, ph = 0) => ring(n, 0, (x, y, g, i) => `<path d="${d}" transform="rotate(${n2(g)})" fill="${i % 2 ? a : b}" stroke="${st}" stroke-width="1.2" stroke-linejoin="round"/>`, ph);
+const bloom = (n, r, z, f, mid, ph = 0) => ring(n, r, (x, y) => ring(5, z, (a, b) => `<circle cx="${n2(x + a)}" cy="${n2(y + b)}" r="${n2(z * .8)}" fill="${f}"/>`) + `<circle cx="${n2(x)}" cy="${n2(y)}" r="${n2(z * .6)}" fill="${mid}"/>`, ph);
+const G1 = ['#3d8039', '#5a9c46', '#86bd62', '#1f4a22'], G2 = ['#6f9a2e', '#8fb83f', '#b7d668', '#41601a'], G3 = ['#1f6b57', '#33907a', '#66b8a0', '#0f3f33'], G4 = ['#7d8f3a', '#a0ad55', '#c6cd85', '#4c5820'];
+const SPARE = [
+  () => leaves(14, 'M4 0Q24 -8 46 0Q24 8 4 0Z', '#3f8f3a', '#6bb04c', '#1f4a22') + leaves(9, 'M3 0Q14 -6 26 0Q14 6 3 0Z', '#8ccb62', '#a7da7c', '#2f6b2a', .2) + '<circle r="4" fill="#6b4a22"/>',
+  () => canopy(G2, 10) + dots(8, 27, 5, '#f7c51e', '#8f6a05', .3),
+  () => canopy(G1, 12) + dots(6, 25, 6, '#d8322c', '#7a1410', .2) + dots(1, 0, 6, '#d8322c', '#7a1410'),
+  () => canopy(G3, 8) + bloom(6, 27, 4.4, '#ffffff', '#f7c51e', .4),
+  () => leaves(8, 'M2 0L20 -13L46 0L20 13Z', '#2f7a4c', '#4d9a63', '#123d25') + dots(1, 0, 8, '#e6a02c', '#7a4c08'),
+  () => canopy(['#c1502e', '#dc7440', '#f0a05c', '#742a14'], 13) + '<circle r="4" fill="#5d3c10"/>',
+  () => canopy(['#7c4a9a', '#9d6cb8', '#c49fd8', '#48265e'], 11) + dots(7, 26, 3.4, '#f0e2f7', '#48265e', .3),
+  () => canopy(G4, 7) + ring(8, 27, (x, y, g) => `<path d="M-9 0H9" transform="translate(${n2(x)} ${n2(y)}) rotate(${n2(g + 90)})" stroke="#6b3f1c" stroke-width="4" stroke-linecap="round"/>`, .2),
+  () => `<path d="${blob(43, 20, .06)}" fill="#174f36" stroke="#0a2c1d" stroke-width="1.6"/>` + ring(16, 0, (x, y, g) => `<path d="M6 0H40" transform="rotate(${n2(g)})" stroke="#5fae7a" stroke-width="2.2"/>`) + '<circle r="24" fill="none" stroke="#5fae7a" stroke-width="2.2"/><circle r="5" fill="#b9dfae"/>',
+  () => canopy(['#d9759a', '#ec9ab8', '#f8c6d7', '#8c3a5a'], 10) + dots(6, 24, 3.4, '#fff', '#8c3a5a', .2),
+  () => leaves(6, 'M2 0Q8 -22 30 -19Q46 -10 46 0Q46 10 30 19Q8 22 2 0Z', '#5f9a35', '#7fb84a', '#33591a') + '<circle r="7" fill="#d9e8a5" stroke="#33591a" stroke-width="1.2"/>',
+  () => canopy(['#d6a321', '#ecc343', '#f8df86', '#805d0a'], 9) + '<circle r="4.5" fill="#6b4a22"/>',
+  () => canopy(G1, 6) + ring(5, 25, (x, y) => `<circle cx="${n2(x)}" cy="${n2(y)}" r="7.4" fill="#b9d86a" stroke="#4d6b16" stroke-width="1.2"/><path d="M${n2(x - 5)} ${n2(y)}H${n2(x + 5)}" stroke="#4d6b16" stroke-width="1"/>`, .6),
+  () => canopy(G3, 14) + ring(6, 26, (x, y, g) => `<path d="M-7 0Q0 -7 7 0Q0 7 -7 0Z" transform="translate(${n2(x)} ${n2(y)}) rotate(${n2(g)})" fill="#6a2c70" stroke="#34123a" stroke-width="1"/>`, .1),
+  () => `<path d="${blob(43, 9, .12)}" fill="#8a9a94" stroke="#46544f" stroke-width="1.8"/><path d="${blob(29, 8, .14, .3)}" fill="#afbdb6"/>` + dots(9, 20, 2.6, '#46544f', '#46544f', .1),
+  () => leaves(5, 'M2 0L14 -15L24 -11L32 -19L36 -8L47 0L36 8L32 19L24 11L14 15Z', '#4a9a4e', '#69b45e', '#1f5a2a', .3) + '<circle r="5" fill="#d8322c" stroke="#7a1410" stroke-width="1"/>',
+  () => canopy(['#a3271f', '#c8443a', '#e57a6c', '#5a100b'], 8) + bloom(5, 24, 3.8, '#ffd9d2', '#ffd34d', .5),
+  () => canopy(G2, 16) + '<circle r="26" fill="none" stroke="#41601a" stroke-width="2.4" stroke-dasharray="5 4"/><circle r="12" fill="#41601a"/>',
+  () => canopy(['#2f6f9a', '#4b93bd', '#8cc3de', '#173f5a'], 12) + dots(8, 25, 3.4, '#f7f3c8', '#173f5a', .2),
+  () => canopy(['#8a5a33', '#ab7a4b', '#d0a673', '#4e2f17'], 10) + leaves(7, 'M8 0Q18 -7 30 0Q18 7 8 0Z', '#5a9c46', '#86bd62', '#1f4a22'),
+];
+export const SPARES = SPARE.length;
+// What to draw for an object: 'own:3' is spare picture 3. Past the last one they start again with a white ring.
+export const lookOf = f => f.type === 'tree' && f.look >= 0 ? 'own:' + f.look : f.type;
+const own = k => { const n = +k.slice(4); return SPARE[n % SPARES]() + (n < SPARES ? '' : `<circle r="${n < 2 * SPARES ? 38 : 32}" fill="none" stroke="#fff" stroke-width="4"/>`); };
+// 'Curry leaf tree', 'curry  leaf' and 'Curry-Leaf plant' are the same tree
+export const treeKey = n => { const k = String(n || '').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, ' ').trim(); return k.replace(/ (tree|trees|plant|plants|palm)$/, '') || k; };
+const KNOWN = new Map(Object.entries(TYPES).filter(([k, t]) => t.cat === 'tree' && !['tree', 'shrub', 'flower', 'crop'].includes(k)).map(([k, t]) => [treeKey(t.name), k]));
+for (const [n, k] of [['jack', 'jack'], ['jack fruit', 'jack'], ['pepper', 'pepper'], ['black pepper', 'pepper'], ['arecanut', 'areca'], ['areca nut', 'areca'], ['betel nut', 'areca'], ['cashewnut', 'cashew'], ['cashew nut', 'cashew']]) KNOWN.set(n, k);
+export const knownTree = n => KNOWN.get(treeKey(n));
+// Trees the user named, one of each, newest survey first
+export function ownTrees(lists) { const m = new Map(); lists.forEach(l => (l || []).forEach(f => { if (f.type === 'tree' && f.look >= 0 && f.name && !m.has(treeKey(f.name))) m.set(treeKey(f.name), { name: f.name, look: f.look, d: f.d }); })); return m; }
+// The picture for a name: the one it has on this plan or on another survey, else one that nobody uses yet
+export function lookFor(name, here, others = []) {
+  const k = treeKey(name), mine = ownTrees([here]), all = ownTrees([here, ...others]), used = new Set([...mine.values()].map(t => t.look)), taken = new Set([...all.values()].map(t => t.look));
+  if (mine.has(k)) return mine.get(k).look;
+  if (all.has(k) && !used.has(all.get(k).look)) return all.get(k).look;
+  for (const no of [taken, used]) for (let i = 0; i < SPARES; i++) if (!no.has(i)) return i;
+  for (let i = SPARES; i < 3 * SPARES; i++) if (!used.has(i)) return i;
+  return used.size % SPARES;
+}
 // Washroom seen from above: floor tiles, toilet with cistern, wash basin.
 function toilet(w, l) {
   const m = Math.min(w, l), k = m * .03, p = m * .07, W = w - 2 * p, H = l - 2 * p; let g = '';
@@ -280,9 +329,9 @@ export function drawSymbol(type, w, l, shape) {
     const id = 'cut' + (++clipId), d = `M${P(shape.map(p => [p[0] * w, p[1] * l]))}Z`;
     return `<defs><clipPath id="${id}"><path d="${d}"/></clipPath></defs><g clip-path="url(#${id})">${pic}</g><path d="${d}" fill="none" stroke="#1f2a36" stroke-width="${n2(Math.min(w, l) * .03)}" stroke-linejoin="round"/>`;
   }
-  return `<g transform="scale(${n2(w / 100)})">${(ROUND[type] || ROUND.tree)()}</g>`;
+  return `<g transform="scale(${n2(w / 100)})">${roundInner(type)}</g>`;
 }
-export const roundInner = type => (ROUND[type] || ROUND.tree)();
+export const roundInner = type => type.startsWith('own:') ? own(type) : (ROUND[type] || ROUND.tree)();
 
 // Line work in sheet units. pts = [[x,y],...], u = pen size (1 = 1 mm on the plan).
 // Widths of the drawn lines, in units of u, so that a line can be drawn at its real width
@@ -340,4 +389,4 @@ export function iconSVG(type, px = 44) {
   return `<svg class="sym" width="${px}" height="${px}" viewBox="-50 -50 100 100" aria-hidden="true">${v}</svg>`;
 }
 // Every object is named on the map in the app; the printed plan has a legend instead.
-export const lettering = f => f.name || { room: 'Room', shed: 'Shed', coconut: 'Coconut', areca: 'Areca', palmyra: 'Palmyra', jack: 'Jackfruit', mango: 'Mango', banana: 'Banana', tree: 'Tree', shrub: 'Plant', flower: 'Flowers', stream: 'Stream', garden: 'Garden', well: 'Well', pole: 'Pole', path: 'Path', wall: 'Wall', neem: 'Neem', teak: 'Teak', cashew: 'Cashew', coffee: 'Coffee', pepper: 'Pepper', septic: 'Septic', cattle: 'Cattle', light: 'Light', trench: 'Water trench', steps: 'Steps', stone: 'Stone', culvert: 'Culvert' }[f.type] || typeOf(f).name;
+export const lettering = f => f.name || { room: 'Room', shed: 'Shed', coconut: 'Coconut', areca: 'Areca', palmyra: 'Palmyra', jack: 'Jackfruit', mango: 'Mango', banana: 'Banana', tree: 'Tree', shrub: 'Plant', flower: 'Flowers', stream: 'Stream', garden: 'Garden', well: 'Well', pole: 'Pole', path: 'Path', wall: 'Wall', neem: 'Neem', teak: 'Teak', cashew: 'Cashew', ficus: 'Ficus', coffee: 'Coffee', pepper: 'Pepper', septic: 'Septic', cattle: 'Cattle', light: 'Light', trench: 'Water trench', steps: 'Steps', stone: 'Stone', culvert: 'Culvert' }[f.type] || typeOf(f).name;

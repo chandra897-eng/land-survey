@@ -3,7 +3,8 @@ import * as G from './geo.js';
 import * as GPS from './gps.js';
 import * as F from './features.js';
 import { nextTo, nextName, nextNo, sideLine, facing, plotSketch, askNeighbours } from './beside.js';
-import { CATS, TYPES, typeOf, drawSymbol, iconSVG, lettering } from './symbols.js';
+import { CATS, TYPES, typeOf, drawSymbol, iconSVG, lettering, lookOf, lookFor, knownTree, ownTrees, treeKey } from './symbols.js';
+import { surveys } from './store.js';
 
 const esc0 = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
@@ -76,7 +77,7 @@ export function drawFeatures(map, group, survey, { selected, fmt, draggable = fa
     const halo = sel ? (t.geom === 'rect' ? `<rect x="${-w / 2}" y="${-l / 2}" width="${w}" height="${l}" fill="none" stroke="#ffd400" stroke-width="${vb * .09}"/>` : `<circle r="${w / 2}" fill="none" stroke="#ffd400" stroke-width="${vb * .1}"/>`) : '';
     const dot = sel && f.at === 'k' && t.geom === 'rect' ? `<circle cx="${-w / 2}" cy="${l / 2}" r="${vb * .055}" fill="#d23c3c" stroke="#fff" stroke-width="${vb * .02}"/>` : '';
     const m = L.marker([c.lat, c.lon], { draggable: draggable && sel, interactive: !!pick, zIndexOffset: sel ? 800 : t.geom === 'rect' ? 0 : 200,
-      icon: L.divIcon({ className: 'obj', iconSize: [px, px], html: `<svg width="${px}" height="${px}" viewBox="${-vb / 2} ${-vb / 2} ${vb} ${vb}"><g transform="rotate(${rot})">${halo}${drawSymbol(f.type, w, l, f.shape)}${dot}</g></svg>` }) }).addTo(group);
+      icon: L.divIcon({ className: 'obj', iconSize: [px, px], html: `<svg width="${px}" height="${px}" viewBox="${-vb / 2} ${-vb / 2} ${vb} ${vb}"><g transform="rotate(${rot})">${halo}${drawSymbol(lookOf(f), w, l, f.shape)}${dot}</g></svg>` }) }).addTo(group);
     tag(c, f, (t.geom === 'rect' ? Math.max(...F.footprint(f, survey.stations).map(p => (c.lat - p.lat) * 110600)) : l / 2) / mpp * k + 4);
     abc(f, sel);
     if (pick) m.on('click', pick);
@@ -147,7 +148,7 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
     const p = focusPx(), t = TYPES[draft.type]; g.style.left = p.x + 'px'; g.style.top = p.y + 'px';
     if (t.geom === 'line' || t.geom === 'poly') { $('objGhostSym').innerHTML = ''; return; }
     const { w, l } = F.dims(draft), mpp = metresPerPx(focusLL().lat, map.getZoom()), px = Math.max(34, Math.hypot(w, l) * 1.16 / mpp), vb = Math.max(w, l) / mpp < 24 ? Math.hypot(w, l) * 1.16 : px * mpp;
-    $('objGhostSym').innerHTML = `<svg width="${px}" height="${px}" viewBox="${-vb / 2} ${-vb / 2} ${vb} ${vb}"><g transform="rotate(${t.geom === 'rect' ? (draft.rot ?? 180) - 180 : 0})">${drawSymbol(draft.type, w, l, draft.shape)}</g></svg>`;
+    $('objGhostSym').innerHTML = `<svg width="${px}" height="${px}" viewBox="${-vb / 2} ${-vb / 2} ${vb} ${vb}"><g transform="rotate(${t.geom === 'rect' ? (draft.rot ?? 180) - 180 : 0})">${drawSymbol(lookOf(draft), w, l, draft.shape)}</g></svg>`;
   }
 
   // ---- Sheet: menu ----
@@ -167,15 +168,16 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
       <button class="btn primary big wide" id="oMark">Add a building</button>
       <p class="hint" style="margin:8px 0 12px">Say what it is, mark its corners <b>a, b, c, d</b>, then enter the tape length of each side. The capital letters A, B, C stay for the boundary. For trees, pick from below.</p>
       <div class="seg" role="tablist">${Object.entries(CATS).map(([k, n]) => `<button role="tab" aria-selected="${k === cat}" data-cat="${k}">${n}</button>`).join('')}</div>
-      <div class="obj-grid">${Object.entries(TYPES).filter(([, t]) => t.cat === cat).map(([k, t]) => `<button data-type="${k}">${iconSVG(k, 46)}<span>${t.name}</span></button>`).join('')}</div>
+      <div class="obj-grid">${Object.entries(TYPES).filter(([, t]) => t.cat === cat).map(([k, t]) => `<button data-type="${k}">${iconSVG(k, 46)}<span>${t.name}</span></button>`).join('')}${cat === 'tree' ? [...ownTrees([s.features]).values()].map(t => `<button data-own="${esc(t.name)}">${iconSVG(lookOf({ type: 'tree', look: t.look }), 46)}<span>${esc(t.name)}</span></button>`).join('') : ''}</div>
       ${s.ground === 'grass' ? `<h2 class="sec">Ground</h2><div class="obj-list"><button id="oGround">${iconSVG('lawn', 28)}<span>Grass, full boundary</span></button></div>` : ''}
-      ${list.length ? `<h2 class="sec">On this plan (${list.length})</h2>${list.some(f => f.gaps) ? `<label class="check" style="margin:0 0 10px"><input type="checkbox" id="oLines" ${list.some(f => f.gaps && !f.hideGaps) ? 'checked' : ''}> Show distances to the boundary on the plan and PDF</label>` : ''}<div class="obj-list">${list.map(f => `<button data-pick="${f.id}">${iconSVG(f.type, 28)}<span>${esc(f.name || typeOf(f).name)}</span></button>`).join('')}</div>` : ''}`;
+      ${list.length ? `<h2 class="sec">On this plan (${list.length})</h2>${list.some(f => f.gaps) ? `<label class="check" style="margin:0 0 10px"><input type="checkbox" id="oLines" ${list.some(f => f.gaps && !f.hideGaps) ? 'checked' : ''}> Show distances to the boundary on the plan and PDF</label>` : ''}<div class="obj-list">${list.map(f => `<button data-pick="${f.id}">${iconSVG(lookOf(f), 28)}<span>${esc(f.name || typeOf(f).name)}</span></button>`).join('')}</div>` : ''}`;
     $('oDone').onclick = () => onDone();
     if ($('oGround')) $('oGround').onclick = askGrass;
     $('oGate').onclick = addGate; $('oNext').onclick = neighbours; $('oWay').onclick = () => addWay(); $('oTrench').onclick = () => trench();
     $('oMark').onclick = addWhat;
     if ($('oLines')) $('oLines').onchange = e => { list.forEach(f => { if (!f.gaps) return; if (e.target.checked) delete f.hideGaps; else f.hideGaps = true; }); persist(); redraw(); };
     sheet().querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { cat = b.dataset.cat; menu(); });
+    sheet().querySelectorAll('[data-own]').forEach(b => b.onclick = () => { const t = treeOf(b.dataset.own); start(t.type, t.like); });
     sheet().querySelectorAll('[data-type]').forEach(b => b.onclick = () => b.dataset.type === 'lawn' ? askGrass() : b.dataset.type === 'gate' ? addGate() : b.dataset.type === 'trench' ? trench() : ['path', 'road'].includes(b.dataset.type) ? addWay(b.dataset.type) : begin(b.dataset.type));
     sheet().querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { const f = find(b.dataset.pick); select(f.id); centreOn(f.pts ? f.pts[0] : F.centre(f, st)); });
     sheet().scrollTop = 0; centreOn(spot); redraw();
@@ -195,7 +197,23 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
     };
     paint(); sheet().scrollTop = 0; centreOn(spot); redraw();
   }
+  // ---- A tree that is not in the list: it gets a name, and the name gets a picture of its own ----
+  const others = () => surveys().filter(x => x.id !== s.id).map(x => x.features);
+  // What a typed name stands for: a tree from the list, one named before, or a new one with a free picture
+  const treeOf = name => { const n = name.replace(/\s+/g, ' ').trim().slice(0, 40), k = knownTree(n), had = ownTrees([s.features, ...others()]).get(treeKey(n)); return k ? { type: k } : { type: 'tree', like: { name: had?.name || n[0].toUpperCase() + n.slice(1), look: lookFor(n, s.features, others()), ...(had?.d > 0 ? { d: had.d } : {}) } }; };
+  async function whichTree() {
+    const had = [...ownTrees([s.features, ...others()]).values()]; let name = '';
+    const p = modal(`<h3>Which tree is it?</h3><p>Type its name. The app gives it a picture of its own, and the same name always gets the same picture.</p>
+      <label>Name of the tree<input id="tName" maxlength="40" autocomplete="off" autocapitalize="sentences" placeholder="Curry leaf tree"></label><div class="warnbox" id="tMsg" hidden>Type the name of the tree first.</div>
+      ${had.length ? `<h2 class="sec">Your trees</h2><div class="obj-list tree-pick">${had.map((t, i) => `<button data-had="${i}">${iconSVG(lookOf({ type: 'tree', look: t.look }), 28)}<span>${esc(t.name)}</span></button>`).join('')}</div>` : ''}`,
+      [{ label: 'Cancel', value: null }, { label: 'Next', value: 'ok', cls: 'primary', check: () => { name = $('tName').value.trim(); $('tMsg').hidden = !!treeKey(name); return !!treeKey(name); } }]);
+    const next = () => $('modalCard').querySelector('[data-i="1"]').click();
+    $('modalCard').querySelectorAll('[data-had]').forEach(b => b.onclick = () => { $('tName').value = had[+b.dataset.had].name; next(); });
+    $('tName').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); next(); } };
+    if (!await p) return null; const t = treeOf(name); if (t.type !== 'tree') toast(`${TYPES[t.type].name} is in the list, so its own picture is used`, 3500); return t;
+  }
   async function begin(type) {
+    if (type === 'tree') { const t = await whichTree(); if (t) start(t.type, t.like); return; }
     const t = TYPES[type]; if (t.geom !== 'rect' || t.cat === 'tree') return start(type);
     const a = await modal(`<h3>${esc(t.name)}</h3><p><b>Mark its corners</b> on the map or with GPS. They get small letters a, b, c, d. Then you enter the tape length of each side.</p><p>For a small plain rectangle you can also <b>place the picture</b> and enter its sides.</p>`,
       [{ label: 'Place the picture', value: 'put' }, { label: 'Mark its corners', value: 'mark', cls: 'primary' }, { label: 'Cancel', value: null, cls: 'span' }]);
@@ -359,7 +377,7 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
   function start(type, like) {
     const t = TYPES[type];
     draft = { type, ...(like || {}), id: 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5) };
-    delete draft.from; delete draft.tie; delete draft.gaps; delete draft.name; delete draft.at; delete draft.acc; delete draft.tapes; delete draft.mir;
+    delete draft.from; delete draft.tie; delete draft.gaps; delete draft.hideGaps; if (!(like?.look >= 0)) { delete draft.name; delete draft.look; } delete draft.at; delete draft.acc; delete draft.tapes; delete draft.mir;
     if (t.geom === 'rect') { draft.w ??= t.w; draft.l ??= t.l; draft.rot ??= 180; } else if (t.geom === 'round') draft.d ??= t.d; else { draft.pts = []; for (const k of ['meet', 'along', 'of', 'pre', 'post', 'n', 'rise', 'flow', 'deep', 'smooth']) delete draft[k]; if (BENDS.includes(type)) draft.smooth = true; }
     mode = 'place'; sel = null; const at = focusLL();
     placeSheet(); centreOn(F.isInside(at, st) ? at : L.latLngBounds(ringOf()).getCenter(), Math.max(type === 'mark' ? 20 : 19, map.getZoom()));
@@ -388,8 +406,8 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
     const t = TYPES[draft.type], line = !!draft.pts, n = draft.pts?.length || 0, slope = draft.type === 'slope';
     const need = t.geom === 'poly' ? 3 : 2;
     const mark = draft.type === 'mark', side = n ? G.inverse(draft.pts[n - 1].lat, draft.pts[n - 1].lon, focusLL().lat, focusLL().lon).s : 0;
-    const head = mark ? `Corner ${F.letter(n)}${n === 0 ? ', front left' : n === 1 ? ', front right' : n > 3 ? ', or finish' : ''}` : t.geom === 'poly' ? `Corner ${F.letter(n)}${n >= 3 ? ', or finish' : ''}` : line ? (slope ? (n ? 'Now mark the low end' : 'Mark the high end of the slope') : n ? `Mark point ${n + 1}` : 'Mark the first point') : `Place: ${t.name}`;
-    sheet().innerHTML = `<div class="sheet-head"><div class="obj-title">${iconSVG(draft.as || draft.type, 40)}<div>${mark || t.geom === 'poly' ? `<div class="step-k">${esc(TYPES[draft.as || draft.type].name)}</div>` : ''}<div class="step-t">${head}</div></div></div><button class="btn sm" id="pCancel">Cancel</button></div>
+    const head = mark ? `Corner ${F.letter(n)}${n === 0 ? ', front left' : n === 1 ? ', front right' : n > 3 ? ', or finish' : ''}` : t.geom === 'poly' ? `Corner ${F.letter(n)}${n >= 3 ? ', or finish' : ''}` : line ? (slope ? (n ? 'Now mark the low end' : 'Mark the high end of the slope') : n ? `Mark point ${n + 1}` : 'Mark the first point') : `Place: ${esc(draft.name || t.name)}`;
+    sheet().innerHTML = `<div class="sheet-head"><div class="obj-title">${iconSVG(draft.as || lookOf(draft), 40)}<div>${mark || t.geom === 'poly' ? `<div class="step-k">${esc(TYPES[draft.as || draft.type].name)}</div>` : ''}<div class="step-t">${head}</div></div></div><button class="btn sm" id="pCancel">Cancel</button></div>
       ${mark ? `<p class="hint">${n < 2 ? 'Start with the front side, where the door is. ' : n >= 4 ? 'Go on for an L-shape or a curved edge. ' : ''}Move the map until the cross is on the corner. <b id="pLen">${n ? `From corner ${F.letter(n - 1)}: ${fmtLen(side)}` : ''}</b></p>` : `<p class="hint">Move the map until the ${line ? 'cross is on the spot' : 'object is where it should be'}. On a computer you can also click the spot.</p>`}
       <div class="actions"><button class="btn primary big span" id="pHere">${mark ? 'Mark this corner' : line ? 'Add this point' : 'Place here'}</button>
         ${line && t.max !== 2 && n >= need ? `<button class="btn ${t.geom === 'line' ? '' : 'ok span'}" id="pEnd">${mark ? `Finish (${n} corners)` : `Finish (${n} points)`}</button>${t.geom === 'line' && n >= 3 ? '<button class="btn" id="pJoin">Join to first point</button>' : ''}` : ''}
@@ -544,8 +562,10 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
         <div class="obj-grid">${fits.map(([k, t]) => `<button data-as="${k}">${iconSVG(k, 46)}<span>${t.name}</span></button>`).join('')}</div>
         ${fresh ? '<div class="actions"><button class="btn danger span" id="cDel">Delete this outline</button></div>' : ''}`;
       sheet().querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { tab = b.dataset.cat; paint(); });
-      sheet().querySelectorAll('[data-as]').forEach(b => b.onclick = () => {
-        const g = F.retype(f, b.dataset.as, st); if (!g) return toast('This outline is too thin. Drag its corners apart first.');
+      sheet().querySelectorAll('[data-as]').forEach(b => b.onclick = async () => {
+        const as = b.dataset.as === 'tree' ? await whichTree() : { type: b.dataset.as }; if (!as) return;
+        const g = F.retype(f, as.type, st); if (!g) return toast('This outline is too thin. Drag its corners apart first.');
+        if (as.like) { g.name = as.like.name; g.look = as.like.look; }
         s.features[s.features.indexOf(f)] = g; persist(); select(id); if (fresh) ask(g);
       });
       $('cLater').onclick = () => fresh ? menu() : select(id);
@@ -571,7 +591,7 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
     if (f.from) info += row('Starts at', esc(find(f.from)?.name || 'the gate'));
     if (o.area) info += row('Size', `${G.fmtNum(o.area / G.FT ** 2, 0)} sq ft`);
     if (o.grade) info += row('Steepness', `${o.grade.toFixed(1)}%, 1 in ${(100 / o.grade).toFixed(1)}`);
-    sheet().innerHTML = `<div class="sheet-head"><div class="obj-title">${iconSVG(f.type, 40)}<input id="eN" value="${esc(f.name || '')}" placeholder="${esc(t.name)}" aria-label="Name"></div><button class="btn sm danger trash" id="eDel" aria-label="Delete"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg></button><button class="btn primary sm" id="eOk">OK</button></div>
+    sheet().innerHTML = `<div class="sheet-head"><div class="obj-title">${iconSVG(lookOf(f), 40)}<input id="eN" value="${esc(f.name || '')}" placeholder="${esc(t.name)}" aria-label="Name"></div><button class="btn sm danger trash" id="eDel" aria-label="Delete"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg></button><button class="btn primary sm" id="eOk">OK</button></div>
       ${o.sides && (o.sides.length > 4 || t.geom === 'poly' || f.shape || f.tapes) ? `<div class="sides">${sideRows(o)}</div>` : ''}${o.sides ? `<button class="btn primary wide" id="eAbc" style="margin-bottom:8px">${f.tapes ? 'Change tape lengths' : 'Enter tape lengths a, b, c'}</button>` : ''}
       ${t.geom === 'rect' ? `${f.shape || f.tapes ? '' : `<div class="tie even"><label>${o.sides ? 'a–b, front' : 'Front width'}${lenInputs('eW', F.dims(f).w)}</label><label>${o.sides ? 'b–c, side' : 'Depth'}${lenInputs('eL', F.dims(f).l)}</label></div>`}
         <div class="lbl">Front faces <b id="eDeg">${Math.round(f.rot ?? 180)}°</b></div><div class="faces">${FACES.map(([n, a]) => `<button data-face="${a}" class="${Math.round(f.rot ?? 180) === a ? 'on' : ''}">${n}</button>`).join('')}</div>
@@ -593,7 +613,13 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
     if (sheet().querySelector('.len-in[data-free]')) sheet().querySelector('.sheet-head').insertAdjacentHTML('afterend', unitSeg());
     const upd = fn => { fn(); persist(); select(id); };
     $('eOk').onclick = () => { document.activeElement?.blur(); menu(); };
-    $('eN').onchange = e => { f.name = e.target.value.trim(); persist(); };
+    $('eN').onchange = e => {
+      const n = e.target.value.trim(); if (f.type !== 'tree') { f.name = n; return persist(); }
+      if (!treeKey(n)) { delete f.name; delete f.look; } else if (treeKey(n) === treeKey(f.name) && f.look >= 0) f.name = n;
+      else { delete f.look; delete f.name; const t = treeOf(n); f.type = t.type; if (t.like) { f.name = t.like.name; f.look = t.like.look; } }
+      persist(); redraw(); e.target.value = f.name || ''; const pic = sheet().querySelector('.obj-title svg'); if (pic) pic.outerHTML = iconSVG(lookOf(f), 40);
+      if (f.type !== 'tree') setTimeout(() => { if (mode === 'edit' && sel === f.id) select(f.id); }, 300);      // after a tap on a button has gone through
+    };
     const len = (key, fn) => sheet().querySelectorAll(`[data-len="${key}"]`).forEach(i => i.onchange = () => {
       const v = readTape(key); if (!(v >= 0)) return toast('Enter a number.'); fn(v); persist(); redraw(); facts(f); });
     if (t.geom === 'rect') {
@@ -626,7 +652,7 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
     if ($('eRev')) $('eRev').onclick = () => upd(() => f.pts.reverse());
     if ($('eJoin')) $('eJoin').onclick = () => upd(() => { if (f.closed) delete f.closed; else tidy(f, true); });
     if ($('eAs')) $('eAs').onclick = () => choose(id);
-    $('eMore').onclick = () => { if (f.type === 'gate') return addGate(); if (f.type === 'trench') return trench(); if (WAY(f)) return addWay(f.type); const { w, l, rot, d, shape } = f; start(f.type, JSON.parse(JSON.stringify({ w, l, rot, d, shape }))); };
+    $('eMore').onclick = () => { if (f.type === 'gate') return addGate(); if (f.type === 'trench') return trench(); if (WAY(f)) return addWay(f.type); const { w, l, rot, d, shape } = f; start(f.type, JSON.parse(JSON.stringify({ w, l, rot, d, shape, ...(f.look >= 0 ? { name: f.name, look: f.look } : {}) }))); };
     $('eDel').onclick = async () => { if (!await confirmBox('Delete this object?', `${esc(f.name || t.name)}${s.features.some(x => x.of?.id === id) ? ' and the steps on it' : ''} will be removed from the plan.`, 'Delete', 'danger')) return; s.features = s.features.filter(x => x.id !== id && x.of?.id !== id); F.settle(s.features, st); persist(); menu(); };
     sheet().scrollTop = 0; centreOn(spot); redraw();
   }

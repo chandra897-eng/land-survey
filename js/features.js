@@ -283,7 +283,7 @@ export function fitRect(pts) {
 }
 // Gives an object another use and fits the new picture to the place and size it already has.
 export function retype(f, type, stations) {
-  const from = typeOf(f).geom, to = TYPES[type].geom, name = f.name;
+  const from = typeOf(f).geom, to = TYPES[type].geom, name = f.look >= 0 ? '' : f.name;      // the name of an own tree goes with its picture
   if (from === to && to === 'rect') { f.type = type; return f; }
   const ring = from === 'rect' ? cornersOf(f, stations) : from === 'round' ? footprint({ ...f, type: 'other', at: undefined, w: f.d, l: f.d, rot: 180 }, stations) : f.pts;
   const o = { id: f.id, type, src: f.src }; if (f.acc) o.acc = f.acc; if (name) o.name = name;

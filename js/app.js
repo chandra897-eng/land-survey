@@ -12,9 +12,9 @@ import * as R from './report.js';
 import * as X from './export.js';
 import * as A from './adjust.js';
 import { createObjectsUI, drawFeatures } from './objects-ui.js';
-import { iconSVG, typeOf } from './symbols.js';
+import { iconSVG, typeOf, lookOf } from './symbols.js';
 
-const APP_VERSION = '1.12.1';
+const APP_VERSION = '1.13.0';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let cfg = S.settings();
@@ -1125,7 +1125,7 @@ function renderResult(id, keepView = false) {
 
     <h2 class="sec">Rooms, trees and slopes</h2>
     <div class="card flat add-card">
-      ${s.features?.length ? `<div class="obj-list">${Object.entries(s.features.reduce((a, f) => (a[f.type] = (a[f.type] || 0) + 1, a), {})).map(([k, n]) => `<span>${iconSVG(k, 30)}${esc(typeOf({ type: k }).name)}${n > 1 ? ` × ${n}` : ''}</span>`).join('')}</div>`
+      ${s.features?.length ? `<div class="obj-list">${Object.entries(s.features.reduce((a, f) => { const k = lookOf(f) + (f.look >= 0 ? f.name : ''); (a[k] ??= { f, n: 0 }).n++; return a; }, {})).map(([, { f, n }]) => `<span>${iconSVG(lookOf(f), 30)}${esc(f.look >= 0 ? f.name : typeOf(f).name)}${n > 1 ? ` × ${n}` : ''}</span>`).join('')}</div>`
         : `<div class="add-pics">${['house', 'temple', 'pool', 'resto', 'coconut', 'banana'].map(k => iconSVG(k, 44)).join('')}</div><p class="hint">Go back into the plot, mark the corners of each building, and choose what it is. Add pools, lawns, trees and slopes too.</p>`}
       <button class="btn primary wide" id="rObj">${s.features?.length ? 'Add or change objects' : 'Add to the plan'}</button>
       <label class="check"><input type="checkbox" id="rGrass" ${s.ground === 'grass' ? 'checked' : ''}> Grass over the whole plot</label>
