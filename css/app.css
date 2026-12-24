@@ -325,3 +325,8 @@ ol.notes { font-size: 9px; line-height: 1.45; padding-left: 16px; margin: 4px 0;
 .modal-card > .btn-grid.mt:last-child { position: sticky; bottom: -20px; background: #fff; padding: 8px 0 20px; margin-bottom: -20px; z-index: 2; }
 .plot-sketch { max-height: 140px; }
 #mapObjects, #mapResult { user-select: none; -webkit-user-select: none; }
+
+.vtx { display: grid; place-items: center; font: 800 11px/1 system-ui, sans-serif; color: #13202c; } .vtx:not(:empty) { width: 24px; height: 24px; margin: 3px; }
+.abc { position: absolute; transform: translate(-50%, -50%); white-space: nowrap; pointer-events: none; } .abc b { display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: #1f4e79; color: #fff; font: 700 12px/1 system-ui, sans-serif; border: 1.5px solid #fff; } .abc i { font: 600 11px/1 system-ui, sans-serif; background: #fff; color: #1f4e79; border-radius: 5px; padding: 2px 4px; } .abc i.taped { background: #1f4e79; color: #fff; }
+.side-list { display: grid; gap: 8px; margin: 10px 0; } .side-in { display: grid; grid-template-columns: 74px 1fr; gap: 10px; align-items: center; margin: 0; } .side-in span b { font-size: 16.5px; } .side-in .len-in { margin: 0; }
+.sides { margin: 4px 0 10px; } .sides > div { display: grid; grid-template-columns: 52px auto 1fr; gap: 10px; align-items: baseline; padding: 7px 2px; border-bottom: 1px solid var(--line); } .sides small { color: var(--muted); text-align: right; } .sides .tape small { color: var(--navy2); font-weight: 650; }

@@ -1,6 +1,6 @@
 // Survey report: A4 boundary plan (SVG, drawn to scale on the UTM grid) + coordinate & line schedules.
-import { AREA_UNITS, FT, fmtBearing, fmtAngle, fmtLatLonDMS, fmtNum, toUTM, quickDist, ACC_TO_SIGMA, SIGMA_TO_R95, dms, outline } from './geo.js';
-import { describe, isInside } from './features.js';
+import { offsetLatLon, AREA_UNITS, FT, fmtBearing, fmtAngle, fmtLatLonDMS, fmtNum, toUTM, quickDist, ACC_TO_SIGMA, SIGMA_TO_R95, dms, outline } from './geo.js';
+import { letter, describe, isInside } from './features.js';
 import { LINE_W, drawSymbol, iconSVG, lineSVG, areaSVG, groundSVG, lettering } from './symbols.js';
 import { nextTo, nextName, nextNo, sideLine, fourSides } from './beside.js';
 
@@ -150,13 +150,24 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
     const c = xy(o.c), big = Math.max(o.w, o.l) * k, g = Math.max(1, 3.4 / big);        // very small things are enlarged so they can be seen
     let rot = 0, hw = big * g / 2, hh = hw;
     if (o.ring) {
-      const r = o.ring.map(xy); rot = Math.atan2(r[0][1] - r[1][1], r[0][0] - r[1][0]) * 180 / Math.PI + 180;
+      const r = o.ring.map(xy), a = (f.rot ?? 180) * Math.PI / 180, q = xy(offsetLatLon(o.c.lat, o.c.lon, Math.sin(a) * 10, Math.cos(a) * 10)); rot = Math.atan2(c[0] - q[0], q[1] - c[1]) * 180 / Math.PI;      // the way its front faces
       hw = Math.max(...r.map(p => Math.abs(p[0] - c[0]))) * g; hh = Math.max(...r.map(p => Math.abs(p[1] - c[1]))) * g;
     }
     s += `<g transform="translate(${c[0].toFixed(3)} ${c[1].toFixed(3)}) rotate(${rot.toFixed(2)}) scale(${(k * g).toFixed(5)})">${drawSymbol(f.type, o.w, o.l, f.shape)}</g>`;
     boxes.push([c[0] - hw, c[1] - hh, c[0] + hw, c[1] + hh]);
     names.push({ no, o, x: c[0], y: c[1], hw, hh });
   });
+  // Small letters a, b, c … at the corners of each building, and the length of its walls
+  let abc = ''; const solidBoxes = [...boxes];
+  objs.forEach(o => { if (!o.corners || o.corners.length > 26) return; const q = o.corners.map(xy), n = q.length, own = [Math.min(...q.map(p => p[0])), Math.min(...q.map(p => p[1])), Math.max(...q.map(p => p[0])), Math.max(...q.map(p => p[1]))], mx = (own[0] + own[2]) / 2, my = (own[1] + own[3]) / 2, ccw = q.reduce((a, p, i) => { const r = q[(i + 1) % n]; return a + p[0] * r[1] - r[0] * p[1]; }, 0) > 0 ? 1 : -1;
+    const sheetHas = ([x, y]) => x > draw.x + 1.5 && x < draw.x + draw.w - 1.5 && y > draw.y + 1.5 && y < draw.y + draw.h - 1.5, free = b => !solidBoxes.some(z => (Math.abs(z[0] - own[0]) > .01 || Math.abs(z[1] - own[1]) > .01) && b[0] < z[2] && b[2] > z[0] && b[1] < z[3] && b[3] > z[1]) && !boxes.slice(solidBoxes.length).some(z => b[0] < z[2] && b[2] > z[0] && b[1] < z[3] && b[3] > z[1]);
+    if (Math.max(own[2] - own[0], own[3] - own[1]) < 7) return;
+    const out = (i, j) => { const a = q[i], b = q[j], L = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[1] - a[1]) / L * ccw, -(b[0] - a[0]) / L * ccw, L]; };
+    q.forEach((p, i) => { const a = out((i + n - 1) % n, i), b = out(i, (i + 1) % n), x = a[0] + b[0], y = a[1] + b[1], L = Math.hypot(x, y), [ux, uy] = L > .2 ? [x / L, y / L] : [b[0], b[1]], at = [p[0] + ux * 1.35, p[1] + uy * 1.35], box = [at[0] - .75, at[1] - .75, at[0] + .75, at[1] + .75]; if (!sheetHas(at)) return; boxes.push(box); abc += `<text x="${at[0].toFixed(2)}" y="${at[1].toFixed(2)}" font-size="1.7" font-weight="700">${letter(i)}</text>`; });
+    o.sides.forEach((sd, i) => { if (sd.diagonal) return; const j = (i + 1) % n, [nx, ny, L] = out(i, j), txt = fmtDist(sd.len, cfg.distUnit), w = txt.length * .74; if (L < w + 2.4) return; const x = (q[i][0] + q[j][0]) / 2 + nx * 1.3, y = (q[i][1] + q[j][1]) / 2 + ny * 1.3; let g = Math.atan2(q[j][1] - q[i][1], q[j][0] - q[i][0]) * 180 / Math.PI; if (g > 90) g -= 180; if (g < -90) g += 180;
+      const c = Math.abs(Math.cos(g / 57.2958)), s1 = Math.abs(Math.sin(g / 57.2958)), hw = (w * c + 1.3 * s1) / 2, hh = (w * s1 + 1.3 * c) / 2, bits = [-.4, -.2, 0, .2, .4].map(t => [x + (q[j][0] - q[i][0]) / L * w * t - .8, y + (q[j][1] - q[i][1]) / L * w * t - .8, x + (q[j][0] - q[i][0]) / L * w * t + .8, y + (q[j][1] - q[i][1]) / L * w * t + .8]); if (!sheetHas([x - hw, y - hh]) || !sheetHas([x + hw, y + hh]) || !bits.every(free)) return;
+      boxes.push(...bits); abc += `<text x="${x.toFixed(2)}" y="${y.toFixed(2)}" font-size="1.35" transform="rotate(${g.toFixed(2)} ${x.toFixed(2)} ${y.toFixed(2)})">${txt}</text>`; }); });
+  if (abc) s += `<g fill="#1f4e79" text-anchor="middle" dominant-baseline="central" stroke="#fff" stroke-width="0.5" stroke-linejoin="round" paint-order="stroke">${abc}</g>`;
   // The length of a side slides along it, or goes inside, when a gate or road is in its way.
   const inWay = objs.filter(o => o.t.geom === 'line').flatMap(o => { const q = o.pts.map(xy), r = o.wide ? o.wide * k / 2 + .4 : o.side ? Math.max(1.2, o.length * k * .45) : 1.2, out = []; q.slice(1).forEach((b, i) => { const a = q[i], n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) / .8)); for (let j = 0; j <= n; j++) out.push([a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n, r]); }); return out; });
   // Legend and scale bar stand in their usual corners, and move along the frame when the land, a path or a trench runs there.
@@ -165,9 +176,10 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
   const freeSpot = (w, h, x0, y0, shut) => {
     const L = draw.x + 2, R = draw.x + draw.w - w - 2, T = draw.y + 2, B = draw.y + draw.h - h - 2, at = [[x0, y0]];
     for (let t = 0; t <= 1.001; t += .05) at.push([L + (R - L) * t, B], [L + (R - L) * t, T], [L, T + (B - T) * t], [R, T + (B - T) * t]);
+    for (let u = 0; u <= 1.001; u += .1) for (let t = .05; t < 1; t += .05) at.push([L + (R - L) * u, T + (B - T) * t, 200]);
     let best = null;
-    at.forEach(([x, y]) => { const q = [x, y, x + w, y + h], cut = z => z[0] < q[2] && z[2] > q[0] && z[1] < q[3] && z[3] > q[1]; if (shut.some(cut)) return;
-      const n = busy.reduce((t, [a, b, r, c]) => t + (a + r > q[0] && a - r < q[2] && b + r > q[1] && b - r < q[3] ? c : 0), 0) + boxes.filter(cut).length * 20, cost = n * 1000 + Math.hypot(x - x0, y - y0); if (!best || cost < best.cost) best = { x, y, cost }; });
+    at.forEach(([x, y, far = 0]) => { const q = [x, y, x + w, y + h], cut = z => z[0] < q[2] && z[2] > q[0] && z[1] < q[3] && z[3] > q[1]; if (shut.some(cut)) return;
+      const n = busy.reduce((t, [a, b, r, c]) => t + (a + r > q[0] && a - r < q[2] && b + r > q[1] && b - r < q[3] ? c : 0), 0) + boxes.filter(cut).length * 20, cost = n * 1000 + far + Math.hypot(x - x0, y - y0); if (!best || cost < best.cost) best = { x, y, cost }; });
     return best || { x: x0, y: y0 };
   };
   const legAt = freeSpot(44, legH, draw.x + draw.w - 46, draw.y + draw.h - 2 - legH, [northBox]), legBox = [legAt.x - 1, legAt.y - 1, legAt.x + 45, legAt.y + legH + 1];
@@ -223,7 +235,7 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
   names.forEach(n => {
     const put = (txt, fs) => {
       const w = txt.length * fs * .56 + .4, h = fs * 1.05;
-      for (const [x, y] of [...(n.own && w < (n.own[2] - n.own[0]) * .7 ? [[n.x, n.y]] : []), ...(n.some ? [0, 2, 4] : [0]).flatMap(g => [[n.x, n.y], ...(n.some || [])].flatMap(([a, c]) => [[a, c + n.hh + h * .62 + g], [a, c - n.hh - h * .62 - g], [a + n.hw + w / 2 + .5 + g, c], [a - n.hw - w / 2 - .5 - g, c]]))]) {
+      for (const [x, y] of [...(n.own && w < (n.own[2] - n.own[0]) * .7 ? [[n.x, n.y]] : []), ...(n.some ? [0, 2, 4] : n.o.corners ? [0, 1.8, 3] : [0]).flatMap(g => [[n.x, n.y], ...(n.some || [])].flatMap(([a, c]) => [[a, c + n.hh + h * .62 + g], [a, c - n.hh - h * .62 - g], [a + n.hw + w / 2 + .5 + g, c], [a - n.hw - w / 2 - .5 - g, c]]))]) {
         const b = [x - w / 2, y - h / 2, x + w / 2, y + h / 2];
         if (hits(b, x === n.x && y === n.y ? n.own : null)) continue;
         boxes.push(b); lettered += `<text x="${x.toFixed(2)}" y="${y.toFixed(2)}" font-size="${fs}" font-weight="600">${esc(txt)}</text>`; return true;
@@ -542,6 +554,9 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
       <td>${o.set ? `${ftin(o.set.d)}<small>to side ${esc(o.set.side)}${o.set.inside || f0(o) ? '' : ', outside or crossing'}</small>` : o.side ? `On side ${esc(o.side)}<small>${ftin(o.f.on.at)} from ${esc(o.f.on.a)}</small>` : o.along ? `Beside ${esc(o.along)}<small>${{ out: 'outside the boundary', in: 'inside the boundary', on: 'on the boundary line' }[o.f.along.where]}</small>` : o.meets ? `Meets side ${esc(o.meets)}<small>${ftin(o.f.meet.at)} from ${esc(o.f.meet.a)}</small>` : o.f.of ? 'On the path' : '—'}</td><td>${o.side ? 'Tape along the side' : o.along ? 'The boundary' : o.f.of && o.f.src === 'tape' ? 'Tape along the path' : o.f.src === 'walk' ? `Walked with GNSS${work && o.f.acc ? `, ±${fmtNum(o.f.acc, 1)} m` : ''}` : o.pts ? (work ? 'Points marked on the map' : 'Site image') : how(o.f)}</td></tr>`).join('')}
     ${roof.length ? `<tr class="b"><td colspan="3" class="r">Ground covered by buildings</td><td colspan="3" class="l">${fmtNum(roof.reduce((a, o) => a + o.area, 0) / FT ** 2, 0)} sq ft (${fmtNum(roof.reduce((a, o) => a + o.area, 0), 1)} m²), ${(roof.reduce((a, o) => a + o.area, 0) / P.area * 100).toFixed(1)}% of the plot</td></tr>` : ''}</tbody></table>
     <p class="note">Buildings and tree spreads are drawn to scale; objects too small to see at 1:${denom.toLocaleString()} are enlarged. ${sheet2 ? `The site detail plan shows them at 1:${sheet2.denom.toLocaleString()}. ` : ''}${sheetWay ? `The land and access plan shows the whole way at 1:${sheetWay.denom.toLocaleString()}. ` : ''}The black mark on a building is its front. Sizes are as entered by tape, or taken from the marked corners where stated.${work ? ' Positions from GPS or the satellite image can be out by several metres, so distances to the boundary are only as good as the position; taped positions are the most exact.' : objs.some(o => !o.f.tie) ? ' Positions not taken by tape are approximate.' : ''}</p>`;
+    const cut = objs.map((o, i) => ({ o, no: i + 1 })).filter(x => x.o.sides && x.o.sides.length < 41), by = { tape: 'Tape', opposite: 'Tape on the opposite side', marked: work ? 'Corners marked on the map' : 'Site image', entered: 'As drawn' };
+    if (cut.length) h += `<h3>${sec++}. Measurements of the objects</h3><table class="tbl"><thead><tr><th>No.</th><th>Side</th><th>Length (m)</th><th>Length (ft in)</th><th>Length from</th></tr></thead><tbody>${cut.map(({ o, no }) => `<tr><td class="c b">${no}</td><td colspan="4"><b>${esc(o.name)}</b> · ${fmtNum(o.area / FT ** 2, 0)} sq ft (${fmtNum(o.area, 1)} m²)</td></tr>${o.sides.map(x => `<tr><td class="c">${no}</td><td class="c b">${x.name}${x.diagonal ? '<small>across</small>' : ''}</td><td class="r">${fmtNum(x.len, 2)}</td><td class="r">${fmtTape(x.len)}</td><td>${by[x.how]}</td></tr>`).join('')}`).join('')}</tbody></table>
+    <p class="note">Small letters a, b, c are the corners of each object, as on the plan. Capital letters are the corners of the boundary.</p>`;
   }
   if (terrain?.stats) {
     const t = terrain.stats;

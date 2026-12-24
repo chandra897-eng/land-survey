@@ -71,6 +71,13 @@ function cleanLine(f, pt) {
   for (const k of ['pre', 'post']) if (k in f && !(Array.isArray(f[k]) && f[k].every(pt))) delete f[k];
   return true;
 }
+// Tape lengths of the sides and diagonals of an object: { "0": m, "0-2": m }
+function cleanTapes(f) {
+  if (f.mir !== true) delete f.mir; if (!/^\w{1,20}$/.test(f.as ?? '')) delete f.as;
+  if (!('tapes' in f)) return; const n = f.pts?.length || f.shape?.length || 4, q = f.tapes && typeof f.tapes === 'object' ? f.tapes : {}, o = {};
+  for (const [k, v] of Object.entries(q)) { const m = /^(\d{1,3})(?:-(\d{1,3}))?$/.exec(k); if (m && +m[1] < n && (m[2] == null || (+m[2] < n && +m[2] > +m[1])) && num(v) && v > 0 && v < 1e4) o[k] = v; }
+  if (Object.keys(o).length) f.tapes = o; else delete f.tapes;
+}
 function cleanSurvey(s) {
   if (!s || typeof s !== 'object' || !/^[\w-]{1,60}$/.test(s.id) || !Array.isArray(s.stations) || !s.stations.every(p => p && num(p.lat) && num(p.lon))) return null;
   s.project = s.project && typeof s.project === 'object' ? s.project : {};
@@ -84,7 +91,7 @@ function cleanSurvey(s) {
   if (s.beside) { const q = s.beside; s.beside = {}; if (typeof q === 'object') for (const [k, v] of Object.entries(q)) if (v && Object.hasOwn(NEXT_TO, v.kind) && k.length < 41) s.beside[k] = { kind: v.kind, name: String(v.name ?? '').slice(0, 80), no: String(v.no ?? '').slice(0, 40) }; }
   s.fence = cleanFence(s.fence, s.stations.length); if (!s.fence) delete s.fence;
   s.features = (Array.isArray(s.features) ? s.features : []).filter(f => f && /^\w{1,40}$/.test(f.id) && (Array.isArray(f.pts) ? f.pts.length > 1 && f.pts.every(pt) : pt(f)))
-    .map(f => { for (const k of ['w', 'l', 'd', 'rot', 'acc', 'fall']) if (k in f && !num(f[k])) delete f[k]; if (f.shape && !(Array.isArray(f.shape) && f.shape.length > 2 && f.shape.every(p => Array.isArray(p) && num(p[0]) && num(p[1])))) delete f.shape; if (f.closed !== true) delete f.closed; if (f.gaps && !(Array.isArray(f.gaps) && f.gaps.length && f.gaps.length < 3 && f.gaps.every(g => g && typeof g.a === 'string' && num(g.d) && g.d >= 0))) delete f.gaps; if (f.on && !(typeof f.on === 'object' && typeof f.on.a === 'string' && num(f.on.at) && f.on.at >= 0 && num(f.on.w) && f.on.w > 0)) delete f.on; cleanLine(f, pt); if ('from' in f && !/^\w{1,40}$/.test(f.from)) delete f.from; return f; });
+    .map(f => { for (const k of ['w', 'l', 'd', 'rot', 'acc', 'fall']) if (k in f && !num(f[k])) delete f[k]; if (f.shape && !(Array.isArray(f.shape) && f.shape.length > 2 && f.shape.every(p => Array.isArray(p) && num(p[0]) && num(p[1])))) delete f.shape; if (f.closed !== true) delete f.closed; if (f.gaps && !(Array.isArray(f.gaps) && f.gaps.length && f.gaps.length < 3 && f.gaps.every(g => g && typeof g.a === 'string' && num(g.d) && g.d >= 0))) delete f.gaps; if (f.on && !(typeof f.on === 'object' && typeof f.on.a === 'string' && num(f.on.at) && f.on.at >= 0 && num(f.on.w) && f.on.w > 0)) delete f.on; cleanLine(f, pt); cleanTapes(f); if ('from' in f && !/^\w{1,40}$/.test(f.from)) delete f.from; return f; });
   return s;
 }
 // Reads a file and sorts its surveys into new ones, newer versions of ones already here, and ones to leave alone.

@@ -138,6 +138,68 @@ export function footprint(f, stations) {
   if (f.shape) return f.shape.map(([u, v]) => G.offsetLatLon(c.lat, c.lon, v * l * d.f.x + u * w * d.right.x, v * l * d.f.y + u * w * d.right.y));
   return [[1, -1], [1, 1], [-1, 1], [-1, -1]].map(([a, b]) => G.offsetLatLon(c.lat, c.lon, a * d.f.x * l / 2 + b * d.right.x * w / 2, a * d.f.y * l / 2 + b * d.right.y * w / 2));
 }
+// ---- Corners of an object have small letters a, b, c … (capital letters are the boundary). ----
+// f.tapes = { "0": length of side a–b, "1": b–c, …, "0-2": diagonal a–c } in metres; f.mir = corners were marked right to left.
+export const letter = i => String.fromCharCode(97 + i % 26) + (i > 25 ? Math.floor(i / 26) : '');
+export const hasCorners = f => { const t = typeOf(f); return f.type !== 'mark' && t.cat !== 'tree' && (t.geom === 'rect' || t.geom === 'poly'); };
+export function cornersOf(f, stations) { if (typeOf(f).geom === 'poly') return f.pts; const r = footprint(f, stations); return f.mir && !f.shape ? [r[1], r[0], r[3], r[2]] : r; }
+export const tapeName = (k, n) => { const [i, j] = String(k).split('-').map(Number); return `${letter(i)}–${letter(j ?? (i + 1) % n)}`; };
+export function sidesOf(f, stations) {
+  const c = cornersOf(f, stations), n = c.length, t = f.tapes || {}, d = (a, b) => G.inverse(a.lat, a.lon, b.lat, b.lon).s, plain = typeOf(f).geom === 'rect' && !f.shape;
+  const how = k => t[k] > 0 ? 'tape' : plain && t[(k + 2) % 4] > 0 ? 'opposite' : typeOf(f).geom === 'poly' || (f.marked && (!plain || f.marked[k % 2 ? 'l' : 'w'])) ? 'marked' : 'entered';
+  return [...c.map((p, i) => ({ k: String(i), name: tapeName(i, n), len: t[i] > 0 ? t[i] : d(p, c[(i + 1) % n]), how: how(i) })),
+    ...Object.keys(t).filter(k => k.includes('-')).map(k => ({ k, name: tapeName(k, n), len: t[k], how: 'tape', diagonal: true }))];
+}
+// Fits the outline to taped sides and diagonals. Walls marked nearly square are taken as square unless the lengths say otherwise.
+// Returns the changed fields, how far each tape is from fitting (off), and the corner that is bent the most (bent, degrees).
+export function fitTapes(f, tapes, stations) {
+  const rect = typeOf(f).geom === 'rect', c0 = cornersOf(f, stations), n = c0.length, pl = G.localPlane(c0), q = c0.map(p => { const u = pl.project(p.lat, p.lon); return [u.x, u.y]; }), q0 = q.map(p => [...p]);
+  const ax = dirs(f.rot ?? 180), quarter = Math.PI / 2, a0 = Math.atan2(ax.f.y, ax.f.x);
+  const side = q0.map((p, i) => { const r = q0[(i + 1) % n], L = Math.hypot(r[0] - p[0], r[1] - p[1]) || .01, a = Math.atan2(r[1] - p[1], r[0] - p[0]), sq = a0 + Math.round((a - a0) / quarter) * quarter, snap = rect && Math.abs(a - sq) < .21, b = snap ? sq : a; return { L, u: [Math.cos(b), Math.sin(b)], snap }; });
+  const T = Object.entries(tapes).filter(([k, v]) => v > 0).map(([k, v]) => { const [i, j] = k.split('-').map(Number); return { k, i, j: j ?? (i + 1) % n, v }; }), on = {}; T.forEach(t => { if (!t.k.includes('-')) on[t.i] = t.v; });
+  // Start: every side in its direction at its length, with what is left over shared out
+  const v = side.map((s, i) => { const L = on[i] ?? s.L; return [s.u[0] * L, s.u[1] * L]; }), sum = v.reduce((a, b) => [a[0] + b[0], a[1] + b[1]], [0, 0]);
+  let x = 0, y = 0; for (let i = 0; i < n; i++) { q[i] = [x, y]; x += v[i][0] - sum[0] / n; y += v[i][1] - sum[1] / n; }
+  const mid = a => [a.reduce((s, p) => s + p[0], 0) / n, a.reduce((s, p) => s + p[1], 0) / n], m0 = mid(q0), m1 = mid(q); q.forEach(p => { p[0] += m0[0] - m1[0]; p[1] += m0[1] - m1[1]; });
+  const rows = () => { const out = [];
+    T.forEach(({ i, j, v }) => { const dx = q[j][0] - q[i][0], dy = q[j][1] - q[i][1], L = Math.hypot(dx, dy) || 1e-6, w = 1000; out.push([(L - v) * w, [[i, -dx / L * w, -dy / L * w], [j, dx / L * w, dy / L * w]]]); });
+    side.forEach((s, i) => { const j = (i + 1) % n, dx = q[j][0] - q[i][0], dy = q[j][1] - q[i][1], [a, b] = s.u, wp = s.snap ? 50 : rect ? 3 : 1, wl = on[i] ? 0 : s.snap ? .1 : 1;
+      out.push([(dx * -b + dy * a) * wp, [[i, b * wp, -a * wp], [j, -b * wp, a * wp]]]); if (wl) out.push([(dx * a + dy * b - s.L) * wl, [[i, -a * wl, -b * wl], [j, a * wl, b * wl]]]); });
+    q.forEach((p, i) => { out.push([(p[0] - q0[i][0]) * .02, [[i, .02, 0]]], [(p[1] - q0[i][1]) * .02, [[i, 0, .02]]]); }); return out; };
+  const cost = r => r.reduce((a, [e]) => a + e * e, 0); let r = rows(), c = cost(r), lam = 1e-6;
+  for (let it = 0; it < 80; it++) {
+    const N = 2 * n, A = Array.from({ length: N }, () => new Float64Array(N + 1));
+    r.forEach(([e, J]) => { const g = J.flatMap(([i, gx, gy]) => [[2 * i, gx], [2 * i + 1, gy]]); g.forEach(([a, ga]) => { g.forEach(([b, gb]) => { A[a][b] += ga * gb; }); A[a][N] -= ga * e; }); });
+    for (let i = 0; i < N; i++) A[i][i] *= 1 + lam;
+    for (let i = 0; i < N; i++) { let p = i; for (let k = i + 1; k < N; k++) if (Math.abs(A[k][i]) > Math.abs(A[p][i])) p = k; [A[i], A[p]] = [A[p], A[i]]; for (let k = i + 1; k < N; k++) { const m = A[k][i] / A[i][i]; if (m) for (let j = i; j <= N; j++) A[k][j] -= m * A[i][j]; } }
+    const z = new Float64Array(N); for (let i = N - 1; i >= 0; i--) { let s = A[i][N]; for (let j = i + 1; j < N; j++) s -= A[i][j] * z[j]; z[i] = s / A[i][i]; }
+    const old = q.map(p => [...p]); q.forEach((p, i) => { p[0] += z[2 * i]; p[1] += z[2 * i + 1]; });
+    const r2 = rows(), c2 = cost(r2); if (c2 <= c) { const done = c - c2 < 1e-9 * (1 + c); r = r2; c = c2; lam = Math.max(1e-9, lam / 5); if (done) break; } else { old.forEach((p, i) => { q[i] = p; }); lam = Math.max(lam, 1e-6) * 8; if (lam > 1e8) break; }
+  }
+  const off = T.map(({ k, i, j, v }) => ({ k, name: tapeName(k, n), by: Math.hypot(q[j][0] - q[i][0], q[j][1] - q[i][1]) - v })).sort((a, b) => Math.abs(b.by) - Math.abs(a.by));
+  const turn = i => { const p = q[(i + n - 1) % n], o = q[i], s = q[(i + 1) % n]; return Math.acos(Math.max(-1, Math.min(1, ((p[0] - o[0]) * (s[0] - o[0]) + (p[1] - o[1]) * (s[1] - o[1])) / (Math.hypot(p[0] - o[0], p[1] - o[1]) * Math.hypot(s[0] - o[0], s[1] - o[1]) || 1)))) * 180 / Math.PI; };
+  const bent = side.map((s, i) => side[(i + n - 1) % n].snap && s.snap && Math.abs(s.u[0] * side[(i + n - 1) % n].u[0] + s.u[1] * side[(i + n - 1) % n].u[1]) < .1 ? { name: letter(i), deg: turn(i) } : null).filter(Boolean).sort((a, b) => Math.abs(b.deg - 90) - Math.abs(a.deg - 90))[0];
+  const crossed = q.some((p, i) => q.some((s, j) => j > i + 1 && (j + 1) % n !== i && ((a, b, c, d) => { const o = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]); return o(a, b, c) * o(a, b, d) < 0 && o(c, d, a) * o(c, d, b) < 0; })(p, q[(i + 1) % n], s, q[(j + 1) % n])));
+  const set = {}, ll = (x, y) => G.offsetLatLon(pl.lat0, pl.lon0, x, y);
+  if (!rect) set.pts = q.map(p => { const g = ll(p[0], p[1]); return { lat: g.lat, lon: g.lon }; });
+  else {
+    const uv = q.map(p => [p[0] * ax.right.x + p[1] * ax.right.y, p[0] * ax.f.x + p[1] * ax.f.y]), len = i => Math.hypot(q[(i + 1) % n][0] - q[i][0], q[(i + 1) % n][1] - q[i][1]);
+    let us = uv.map(p => p[0]), vs = uv.map(p => p[1]), u0 = (Math.min(...us) + Math.max(...us)) / 2, v0 = (Math.min(...vs) + Math.max(...vs)) / 2, w = Math.max(...us) - Math.min(...us), l = Math.max(...vs) - Math.min(...vs), shape = null;
+    const mu = us.reduce((a, b) => a + b, 0) / n, mv = vs.reduce((a, b) => a + b, 0) / n, W = (len(0) + len(2)) / 2, D = (len(1) + len(3)) / 2;
+    if (n === 4 && uv.every(p => Math.abs(Math.abs(p[0] - mu) - W / 2) < .015 && Math.abs(Math.abs(p[1] - mv) - D / 2) < .015)) { w = W; l = D; u0 = mu; v0 = mv; if (f.shape) set.mir = us[0] > mu; }
+    else shape = uv.map(p => [+((p[0] - u0) / w).toFixed(5), +((p[1] - v0) / l).toFixed(5)]);
+    set.w = +w.toFixed(4); set.l = +l.toFixed(4); set.shape = shape; if (shape) set.mir = false;
+    if (f.at !== 'k') { const g = ll(u0 * ax.right.x + v0 * ax.f.x, u0 * ax.right.y + v0 * ax.f.y); set.lat = g.lat; set.lon = g.lon; }
+  }
+  return { set, off, bent, crossed };
+}
+export function applyTapes(f, tapes, stations, fit = fitTapes(f, tapes, stations)) {
+  const used = Object.fromEntries(Object.entries(tapes).filter(([, v]) => v > 0)); Object.assign(f, fit.set);
+  for (const k of ['shape', 'mir']) if (!f[k]) delete f[k];
+  if (Object.keys(used).length) f.tapes = used; else delete f.tapes;
+  if (f.marked) { const n = f.shape?.length || 4, all = Array.from({ length: n }, (_, i) => used[i] > 0); if (f.shape ? all.every(Boolean) : all[0] || all[2]) delete f.marked.w; if (f.shape ? all.every(Boolean) : all[1] || all[3]) delete f.marked.l; if (!f.marked.w && !f.marked.l) delete f.marked; }
+  return f;
+}
 // Points of a line as drawn: a joined line ends where it began.
 export const linePts = f => f.closed ? [...f.pts, f.pts[0]] : f.smooth && !f.along ? spline(f.pts) : f.pts;
 export const lineLength = pts => pts.slice(1).reduce((a, p, i) => a + G.inverse(pts[i].lat, pts[i].lon, p.lat, p.lon).s, 0);
@@ -193,15 +255,16 @@ export function fitRect(pts) {
 export function retype(f, type, stations) {
   const from = typeOf(f).geom, to = TYPES[type].geom, name = f.name;
   if (from === to && to === 'rect') { f.type = type; return f; }
-  const ring = from === 'rect' ? footprint(f, stations) : from === 'round' ? footprint({ ...f, type: 'other', at: undefined, w: f.d, l: f.d, rot: 180 }, stations) : f.pts;
+  const ring = from === 'rect' ? cornersOf(f, stations) : from === 'round' ? footprint({ ...f, type: 'other', at: undefined, w: f.d, l: f.d, rot: 180 }, stations) : f.pts;
   const o = { id: f.id, type, src: f.src }; if (f.acc) o.acc = f.acc; if (name) o.name = name;
   if (to === 'poly') o.pts = ring.map(p => ({ lat: p.lat, lon: p.lon }));
   else {
     const r = fitRect(ring); if (!r) return null;
     o.lat = r.lat; o.lon = r.lon;
-    if (to === 'rect') { o.w = r.w; o.l = r.l; o.rot = r.rot; if (r.shape) o.shape = r.shape; } else o.d = +((r.w + r.l) / 2).toFixed(3);
+    if (to === 'rect') { o.w = r.w; o.l = r.l; o.rot = r.rot; if (r.shape) o.shape = r.shape; else if (ring.length === 4) { const a = footprint(o, stations), d = p => G.quickDist(p, ring[0]); if (d(a[1]) < d(a[0])) o.mir = true; } } else o.d = +((r.w + r.l) / 2).toFixed(3);
     o.marked = to === 'rect' ? { w: 1, l: 1 } : { w: 1 };
   }
+  if (f.tapes && to !== 'round' && from !== 'round') applyTapes(o, f.tapes, stations);
   return o;
 }
 
@@ -239,6 +302,7 @@ export function describe(survey) {
       if (t.geom === 'rect') { o.ring = footprint(f, survey.stations); o.area = f.shape ? polyArea(o.ring) : o.w * o.l; }
       o.set = setback(f, survey.stations);
     }
+    if (hasCorners(f)) { o.corners = cornersOf(f, survey.stations); o.sides = sidesOf(f, survey.stations); if (o.t.geom === 'poly') o.length = o.sides.reduce((a, x) => a + (x.diagonal ? 0 : x.len), 0); }
     return o;
   });
 }

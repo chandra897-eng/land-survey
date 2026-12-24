@@ -118,6 +118,16 @@ Open a building in **Add to the plan** and tap **Distance to compound wall**. Tw
 Choose **Grass, lawn** and the app asks whether to cover the **full boundary** or **only a part**. Full boundary grass stays under
 the buildings, pools and trees. The app warns you when two buildings overlap.
 
+### Houses, toilets and tanks: corners a, b, c, d
+
+After the boundary, tap **Add a building** and say what it is. Then mark its corners. They get small letters **a, b, c, d**, so they are
+never mixed up with the capital letters of the boundary. The app then asks for the tape length of each side. For a plain rectangle a–b
+and b–c are enough; L-shapes and other forms have a line for every side. The drawing is corrected to the tape lengths, and lengths
+that cannot meet are pointed out. If the walls are not square, tape across from corner to corner as well.
+
+To add or change lengths later, tap the building and then **Enter tape lengths a, b, c**. A round tank or well can be taped across or
+around. The letters and lengths are on the plan, and the PDF lists every side under **Measurements of the objects**.
+
 ### Whose land is next to yours
 
 When the boundary is finished the app asks, side by side, what lies next to the land. A small drawing shows which side is meant. Enter
