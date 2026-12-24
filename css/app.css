@@ -345,3 +345,5 @@ ol.notes { font-size: 9px; line-height: 1.45; padding-left: 16px; margin: 4px 0;
 .join-row { background: #fff; border-radius: 16px; padding: 4px 14px 8px; margin-bottom: 10px; } .join-row label.check { margin: 8px 0; } .join-row label.check input { flex: 0 0 22px; } .join-row small { display: block; color: var(--muted); } .join-h select { margin: 2px 0 8px; }
 .join-m .len-in { display: flex; gap: 8px; } .join-list .btn, #jNew { margin-top: 10px; }
 #joinBody .area-hero, #sharedBody .area-hero { margin-top: 0; } .join-m input { border: 1px solid var(--line); border-radius: 12px; font: inherit; }
+
+.tbl.quote-who td { width: 50%; line-height: 1.45; } .tbl.quote-who td b { font-size: 13px; }

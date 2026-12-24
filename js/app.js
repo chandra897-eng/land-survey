@@ -16,7 +16,7 @@ import * as A from './adjust.js';
 import { createObjectsUI, drawFeatures } from './objects-ui.js';
 import { iconSVG, typeOf, lookOf } from './symbols.js';
 
-const APP_VERSION = '1.16.0';
+const APP_VERSION = '1.17.0';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let cfg = S.settings();
@@ -198,7 +198,7 @@ function renderObjects(id) {
 let fenceUI = null;
 function renderFence(id) {
   const s = S.getSurvey(id); if (!s) return back();
-  fenceUI = fenceUI || createFenceUI({ $, esc, toast, lenInputs: (k, m) => lenInputs(k, m, 'ft'), readLen: k => readLen(k, 'ft'), fmtLen: m => R.fmtTape(m, 'ft'), save: S.saveSurvey, shareText,
+  fenceUI = fenceUI || createFenceUI({ $, esc, toast, lenInputs: (k, m) => lenInputs(k, m, 'ft'), readLen: k => readLen(k, 'ft'), fmtLen: m => R.fmtTape(m, 'ft'), save: S.saveSurvey, shareText, modal, surveys: S.surveys,
     makePDF: (html, name, foot) => savePDF(PDF.layoutPages(html, foot), name) });
   fenceUI(s, correctedView(s).P);
 }

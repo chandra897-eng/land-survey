@@ -1,6 +1,7 @@
 // "Fence and wall" screen: choose the fence, and see at once what it needs and what it costs.
 import { FENCE_DEFAULTS, KINDS, POSTS, MESHES, BLOCKS, SOLD_BY, PRICE_BY, isWire, linesKey, fenceQuantities, fenceCost, bill, rupees } from './fence.js';
 import { fmtNum, FT } from './geo.js';
+import { newQuote, quoteHTML } from './quote.js';
 
 const n0 = v => fmtNum(v, 0), both = m => `${n0(m / FT)} ft`;
 const wireLen = (o, m) => o.wireUnit === 'm' ? `${n0(m)} m` : both(m);      // wire and mesh, in the unit chosen on the screen
@@ -47,7 +48,7 @@ function planSketch(P, o, r) {
 
 const rowsHTML = (c, esc) => c.rows.map(([a, b, v]) => `<tr><td><b>${esc(a)}</b>${b ? `<small>${esc(b)}</small>` : ''}</td><td class="r"><b>${rupees(v)}</b></td></tr>`).join('');
 
-export function createFenceUI({ $, esc, toast, fmtLen, lenInputs, readLen, save, shareText, makePDF }) {
+export function createFenceUI({ $, esc, toast, fmtLen, lenInputs, readLen, save, shareText, makePDF, modal, surveys }) {
   let cur = 0;
   return function open(s, P) {
     const N = P.lines.length, len = m => fmtLen(m), body = $('fenceBody');
@@ -140,7 +141,7 @@ export function createFenceUI({ $, esc, toast, fmtLen, lenInputs, readLen, save,
           <details class="slope" id="fxCmp"><summary>Compare all kinds of fence</summary><div id="fxCmpT"></div><p class="hint">Uses the prices you have entered. A + means some prices are still missing.</p></details>
           <h2 class="sec">Pillars around the boundary</h2><div class="card"><div id="fxPlan"></div><p class="hint" style="margin:6px 0 0">Black dots are pillars, orange lines are gates.</p></div>
           <p class="hint" id="fxNot"></p>
-          <div class="btn-grid"><button class="btn primary" id="fxPdf">Save list as PDF</button><button class="btn" id="fxShare">Send as text</button></div></div>`;
+          <div class="btn-grid"><button class="btn primary big span" id="fxQuote">Make a quote (PDF)</button><button class="btn" id="fxPdf">Save list as PDF</button><button class="btn" id="fxShare">Send as text</button></div><p class="hint">The sizes, prices and quote details are saved with this survey.</p></div>`;
       const on = (sel, ev, fn) => body.querySelectorAll(sel).forEach(e => { e[ev] = x => fn(e, x); }), val = e => Math.max(0, parseFloat(e.value) || 0);
       const lenOn = (key, fn, min = 0) => on(`[data-len="${key}"]`, 'oninput', () => { const v = readLen(key); if (v >= min && v < 1000) { fn(v); result(); } });
       on('[data-kind]', 'onclick', e => { o.type = e.dataset.kind; const y = scrollY; draw(); scrollTo(0, y); });
@@ -165,11 +166,29 @@ export function createFenceUI({ $, esc, toast, fmtLen, lenInputs, readLen, save,
       $('fxOwn').onclick = () => { o.items.push({ name: '', qty: 1, price: 0 }); draw(); body.querySelector(`[data-on="${o.items.length - 1}"]`).focus(); };
       $('fxCmp').ontoggle = () => result();
       $('fxAdd').onclick = () => { if (all().length >= 6) return toast('Six kinds are the most.'); const used = P.lines.map((_, i) => all().some(f => !f.off.includes(i)));
-        const f = { ...JSON.parse(JSON.stringify(o)), more: undefined, gates: [], items: [], pOther: 0, type: o.type === 'wire' ? 'precast' : 'wire', off: used.map((u, i) => u ? i : -1).filter(i => i >= 0) }; delete f.more;
+        const f = { ...JSON.parse(JSON.stringify(o)), more: undefined, gates: [], items: [], pOther: 0, quote: undefined, type: o.type === 'wire' ? 'precast' : 'wire', off: used.map((u, i) => u ? i : -1).filter(i => i >= 0) }; delete f.more;
         whole.more.push(f); cur = all().length - 1; o = f; draw(); scrollTo(0, 0); toast(used.every(Boolean) ? 'Tick the sides for this fence. They move over from the other one.' : 'This fence takes the sides that were left.', 4500); };
       if ($('fxDel')) $('fxDel').onclick = () => { whole.more.splice(cur - 1, 1); cur = 0; o = whole; draw(); scrollTo(0, 0); toast('Removed. Tick its sides again if this fence should cover them.', 4000); };
       $('fxGate').onclick = () => { const i = P.lines.reduce((m, l, j) => o.off.includes(j) || (l.arc ?? l.length) <= (P.lines[m] ? P.lines[m].arc ?? P.lines[m].length : 0) ? m : j, -1); if (i < 0) return toast('Choose a side to fence first.'); o.gates.push({ side: i, width: 3.6576, at: 0, price: 0 }); draw(); };
       const parts = () => all().map((f, i) => { const r = fenceQuantities(P, f); return { f, r, i, list: bill(f, r, len), c: fenceCost(f, r, len) }; }).filter(x => x.r.run), title = x => `${whole.more.length ? names(x.i) + ': ' : ''}${KINDS[x.f.type]}`, sum = p => p.length > 1 && p.some(x => x.c.total) ? rupees(p.reduce((q, x) => q + x.c.total, 0)) : '';
+      $('fxQuote').onclick = async () => {
+        const p = parts(), miss = [...new Set(p.flatMap(x => x.c.missing))];
+        if (p.some(x => x.r.errors.length)) return toast('First correct the gates. See the note above the material list.', 4500);
+        if (!p.length || p.some(x => !(x.c.total > 0))) return toast(whole.more.length ? 'Enter prices for each fence first.' : 'Enter the prices first. You find them under Materials and prices.', 4500);
+        const q = whole.quote = { ...newQuote(s, surveys()), ...(whole.quote || {}) }; save(s);
+        const t = (k, label, type = 'text', more = '') => `<label>${label}<input data-qt="${k}" type="${type}" value="${esc(q[k] || '')}" ${more}></label>`, n = (k, label, unit) => `<label>${label}<span class="unit-in one"><input data-qn="${k}" type="number" inputmode="numeric" min="0" value="${q[k] || ''}" placeholder="0"><i>${unit}</i></span></label>`, area = (k, label, max, hint = '') => `<label>${label}<textarea data-qt="${k}" rows="2" maxlength="${max}" placeholder="${hint}">${esc(q[k] || '')}</textarea></label>`;
+        const wait = modal(`<h3>Fencing quote</h3><p>Total <b>${rupees(p.reduce((a, x) => a + x.c.total, 0))}</b>. Leave out anything you do not need.</p>${miss.length ? `<div class="warnbox">No price yet, so the quote says it is not included: ${esc(miss.join(', '))}.</div>` : ''}
+          <h2 class="sec">Quote for</h2>${t('to', 'Customer name', 'text', 'maxlength="80"')}${t('toPhone', 'Phone', 'tel', 'maxlength="30"')}${area('toPlace', 'Address', 160)}
+          <h2 class="sec">Quote from</h2>${t('by', 'Your name or business', 'text', 'maxlength="80"')}${t('byPhone', 'Phone', 'tel', 'maxlength="30"')}${area('byPlace', 'Address', 160)}${t('gst', 'GSTIN, if you have one', 'text', 'maxlength="20" autocapitalize="characters"')}
+          <h2 class="sec">Dates and payment</h2><div class="grid2">${t('no', 'Quote number', 'text', 'maxlength="30"')}${t('date', 'Date', 'date')}${n('valid', 'Price valid for', 'days')}${n('days', 'Work takes', 'days')}${n('adv', 'Advance', '%')}</div>
+          ${area('note', 'Notes', 600, 'For example: water and power given by the owner')}
+          <label class="check"><input type="checkbox" data-qc="total" ${q.total ? 'checked' : ''}> Show only the total, not the price of each item</label><label class="check"><input type="checkbox" data-qc="list" ${q.list === false ? '' : 'checked'}> Add the list of materials</label>`,
+        [{ label: 'Close', value: false }, { label: 'Make the PDF', value: true, cls: 'primary' }]);
+        const card = $('modalCard'), each = (sel, ev, fn) => card.querySelectorAll(sel).forEach(e => { e[ev] = () => { fn(e); save(s); }; });      // kept while typing, also when closed
+        each('[data-qt]', 'oninput', e => { q[e.dataset.qt] = e.value; }); each('[data-qn]', 'oninput', e => { q[e.dataset.qn] = Math.min(e.dataset.qn === 'adv' ? 100 : 999, Math.round(Math.max(0, parseFloat(e.value) || 0))); }); each('[data-qc]', 'onchange', e => { q[e.dataset.qc] = e.checked; }); card.scrollTop = 0;
+        if (!await wait) return;
+        makePDF(quoteHTML(s, q, p, { esc, len, pics: x => [sketch(x.f, x.r, len), planSketch(P, x.f, x.r)] }), `Fencing quote ${q.no || ''} ${q.to || s.project.name || ''}`, `Fencing quote ${q.no || ''}`);
+      };
       $('fxShare').onclick = () => { const p = parts(); shareText(`Fence for ${s.project.name || 'the plot'}`, p.map(x => `${title(x)}, ${both(x.r.run)}\n${x.list.map(b => `${b.name}: ${b.show}${b.why ? ` (${b.why})` : ''}`).join('\n')}${x.c.total ? `\n\nCost\n${x.c.rows.map(([a, b, v]) => `${a}: ${rupees(v)}${b ? ` (${b})` : ''}`).join('\n')}\nRough total: ${rupees(x.c.total)}` : ''}${x.c.missing.length ? `\nNo price yet: ${x.c.missing.join(', ')}` : ''}`).join('\n\n') + (sum(p) ? `\n\nAll fences together: ${sum(p)}` : '')); };
       $('fxPdf').onclick = () => { const p = parts();
         makePDF(p.map(x => `<div class="page sched"><div class="sch-head"><div><b>${title(x).toUpperCase()}</b><span>${esc(s.project.name || 'Untitled parcel')}</span></div></div>

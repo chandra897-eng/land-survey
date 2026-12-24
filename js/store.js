@@ -1,5 +1,6 @@
 // Local persistence: surveys, settings, offline area index (all on the phone).
 import { NEXT_TO } from './beside.js';
+import { cleanQuote } from './quote.js';
 import { FENCE_DEFAULTS, KINDS, POSTS, MESHES, SOLD_BY, PRICE_BY, BLOCKS } from './fence.js';
 const KEY_SURVEYS = 'ls.surveys.v1', KEY_SETTINGS = 'ls.settings.v1', KEY_AREAS = 'ls.areas.v1';
 
@@ -63,6 +64,7 @@ function cleanFence(f, n, inner = false) {
   o.gates = Array.isArray(f.gates) ? f.gates.filter(g => g && side(g.side) && num(g.width) && g.width > 0).map(g => ({ side: g.side, width: g.width, at: pos(g.at), price: pos(g.price), ...(typeof g.sg === 'string' && /^\w{1,40}$/.test(g.sg) ? { sg: g.sg } : {}) })).slice(0, 20) : [];
   o.items = Array.isArray(f.items) ? f.items.filter(x => x && typeof x === 'object').map(x => ({ name: String(x.name ?? '').slice(0, 80), qty: pos(x.qty), price: pos(x.price) })).slice(0, 30) : [];
   if (!inner) o.more = Array.isArray(f.more) ? f.more.slice(0, 5).map(x => cleanFence(x, n, true)).filter(Boolean) : [];
+  const q = inner ? null : cleanQuote(f.quote); if (q) o.quote = q;
   return o;
 }
 // Joins of a line to the boundary, to another line, and its parts beyond the boundary

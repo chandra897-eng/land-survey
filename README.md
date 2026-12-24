@@ -222,8 +222,9 @@ Open the finished survey → **Calculate the fence** and choose the kind:
 Every material is listed with its quantity and a box for its price, down to clips, cement, sand, digging and labour. Wire and mesh can
 be shown in feet or metres and priced by kg, roll, metre or foot. A contractor's price for each foot or sq ft works too. Add your own
 items, transport and GST. Different sides can have different fences, and **Compare all kinds of fence** shows them together. Gates
-marked on the plan are used by themselves. Save it as a PDF or send it as text. It is an estimate and is never printed on the
-survey. Ask an engineer about the foundation and steel of a wall.
+marked on the plan are used by themselves. Save it as a PDF or send it as text. **Make a quote (PDF)**
+adds the customer, your name and phone, quote number, date, validity, advance and notes, and can show only the total. All of it is saved with the
+survey. It is an estimate and is never printed on the survey. Ask an engineer about the foundation and steel of a wall.
 
 ### The PDF
 
