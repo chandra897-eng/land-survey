@@ -467,7 +467,7 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
       : o.t.geom === 'poly' ? `${fmtNum(o.area / FT ** 2, 0)} sq ft<small>${fmtNum(o.area, 1)} m²</small>`
       : `${fmtTape(o.length)} long<small>${fmtNum(o.length, 2)} m${o.grade ? ` · fall ${fmtNum(o.f.fall, 2)} m, ${fmtNum(o.grade, 1)}%` : f0(o)}</small>`;
     const f0 = o => o.f.type === 'slope' ? ' · fall not measured' : '';
-    const how = f => !work ? (f.tie ? `Tape from ${esc(f.tie.a)} and ${esc(f.tie.b)}` : f.src === 'gps' ? 'GNSS' : 'Site image') : f.tie ? `Tape from ${esc(f.tie.a)} (${fmtTape(f.tie.da)}) and ${esc(f.tie.b)} (${fmtTape(f.tie.db)})` : f.src === 'gps' ? `GPS, ±${fmtNum(f.acc || 0, 1)} m` : 'On satellite image';
+    const how = f => f.gaps ? (work ? `Tape to ${f.gaps.map(g => `${esc(g.a)} side (${fmtTape(g.d)})`).join(' and ')}` : 'Tape to boundary') : !work ? (f.tie ? `Tape from ${esc(f.tie.a)} and ${esc(f.tie.b)}` : f.src === 'gps' ? 'GNSS' : 'Site image') : f.tie ? `Tape from ${esc(f.tie.a)} (${fmtTape(f.tie.da)}) and ${esc(f.tie.b)} (${fmtTape(f.tie.db)})` : f.src === 'gps' ? `GPS, ±${fmtNum(f.acc || 0, 1)} m` : 'On satellite image';
     const roof = objs.filter(o => o.building);
     h += `<h3>${sec++}. Objects on the plan</h3>
     <table class="tbl objs"><thead><tr><th>No.</th><th></th><th>Object</th><th>Size</th><th>Nearest boundary</th><th>Position from</th></tr></thead><tbody>

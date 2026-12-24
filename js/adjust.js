@@ -1,6 +1,7 @@
 // Survey corrections: corner offsets, manual (map) positions, boundary offset and a weighted
 // least-squares adjustment that combines GNSS positions with tape-measured side lengths.
 // Produces both the raw (as-observed) parcel and the corrected parcel.
+import { obstacles, blocked } from './features.js';
 import * as G from './geo.js';
 
 const D2R = Math.PI / 180;
@@ -120,6 +121,19 @@ export function hasCorrections(s) {
   return !!(s.boundaryOffset || Object.keys(s.tapes || {}).length || s.stations.some(x => x.bend || x.manual || (x.offset && x.offset.dist > 0)));
 }
 
+// With only some lengths taped the shape can still bend, and the usual formula is then too hopeful. So the survey is repeated
+// on paper: the same corners with fresh GPS and tape errors, adjusted again. How far the area moves is how well it is known.
+function areaSpread(s, st, step1, list, P) {
+  let seed = 20261; const rnd = () => (seed = (seed * 48271) % 2147483647) / 2147483647, gs = () => Math.sqrt(-2 * Math.log(rnd())) * Math.cos(2 * Math.PI * rnd());
+  let q = 0; const N = 24;
+  for (let r = 0; r < N; r++) {
+    const stations = st.map((p, i) => ({ id: p.id, curve: p.curve, bend: p.bend, acc: step1[i].sigma / G.ACC_TO_SIGMA, ...G.offsetLatLon(p.lat, p.lon, gs() * step1[i].sigma, gs() * step1[i].sigma) }));
+    const tapes = Object.fromEntries(list.map(t => { const d = G.inverse(st[t.a].lat, st[t.a].lon, st[t.b].lat, st[t.b].lon).s; return [t.key, Math.max(.01, d + gs() * tapeSigma(d))]; }));
+    q += (adjustSurvey({ method: s.method, stations, tapes }, true).P.area - P.area) ** 2;
+  }
+  return Math.sqrt(q / N);
+}
+
 // Main entry: raw and corrected results for a survey.
 const MISFIT = 14;                          // about 3.7 sigma for a single check
 export function adjustSurvey(s, probe = false) {
@@ -201,7 +215,8 @@ export function adjustSurvey(s, probe = false) {
     return { ...st, lat: ll.lat, lon: ll.lon, acc: sig[i] / G.ACC_TO_SIGMA, corrected: true };
   });
   const P = G.computeParcel(corrected, opts);
-  if (C) P.sigmaArea = areaSigmaFromCov(xy, C, raw.map(x => !!x.curve));
+  let linear = C ? P.sigmaArea = areaSigmaFromCov(xy, C, raw.map(x => !!x.curve)) : P.sigmaArea;
+  if (C && !probe && nSt <= 30 && 1.96 * linear > .004 * P.area && 1.96 * linear < .1 * P.area) P.sigmaArea = Math.max(linear, areaSpread(s, corrected, step1, tapeList, P));
   const geod = (st, a, b) => G.inverse(st[a].lat, st[a].lon, st[b].lat, st[b].lon).s;
   const tapes = tapeList.map(t => ({ line: `${raw[t.a].id}–${raw[t.b].id}${t.diag ? ' (diagonal)' : ''}`, key: t.key, diag: t.diag, measured: t.d,
     gps: t.diag ? geod(raw, t.a, t.b) : Praw.lines[t.i].length, adjusted: t.diag ? geod(corrected, t.a, t.b) : P.lines[t.i].length }));
@@ -224,7 +239,7 @@ export function adjustSurvey(s, probe = false) {
     tally.ok = tally.complete && !tally.flagged.length && !tally.unfit.length && tally.misfit <= MISFIT;
   }
   const shifts = raw.map((st, i) => G.inverse(st.lat, st.lon, corrected[i].lat, corrected[i].lon).s);
-  return { raw, corrected, Praw, P, corrected_: true, tapes, tally, shifts, notes };
+  return { raw, corrected, Praw, P, linear, corrected_: true, tapes, tally, shifts, notes };
 }
 
 // ---- Editing corners after the survey. Tape lengths are keyed by corner index, so they are re-keyed here. ----
@@ -246,11 +261,20 @@ function rekey(tapes, n, side, idx) {
 
 // Which tape entry holds the length between two corners: a side, or a diagonal.
 export const pairKey = (a, b, n) => { const lo = Math.min(a, b), hi = Math.max(a, b); return hi - lo === 1 ? String(lo) : lo === 0 && hi === n - 1 ? String(hi) : `d${lo}-${hi}`; };
-export const tidyTapes = s => { s.tapes = rekey(s.tapes, s.stations.length, j => j, j => j); };
+// Lengths taped along a slope keep what was read on the tape, so the slope can be set or changed at any time.
+const rekeyAll = (s, ...how) => { s.tapes = rekey(s.tapes, ...how); if (s.slopes) s.slopes = rekey(s.slopes, ...how); };
+export function setTape(s, key, d, info) {
+  s.tapes = s.tapes || {}; if (s.slopes) delete s.slopes[key];
+  if (d === 0) delete s.tapes[key]; else { s.tapes[key] = d; if (info) (s.slopes = s.slopes || {})[key] = { ...info, flat: d }; }
+}
+// The slope of a length, unless the length itself was changed since.
+export const slopeOf = (s, key) => { const q = s.slopes?.[key]; return q && Math.abs(q.flat - s.tapes?.[key]) < .003 ? q : null; };
+export const tidyTapes = s => rekeyAll(s, s.stations.length, j => j, j => j);
 // The tape guide. Given every side, which straight lines across the plot fix the area best? Each step takes the line that
 // lowers the area's uncertainty most (from the least-squares covariance), so long lines square across to a curve win over
 // lines that run along it. Lines leaving the plot, and lines the person could not measure (s.noTape), are left out.
 const SHOWS = .02;                         // enough for a slip of about 1 m (3 ft) to stand out
+export const FEW_GOAL = .02, SIDE_EASE = 1.3; // short list: area known to 2% (95%), usually far better; a side is easier to tape than a line across
 export const PLAN_GOAL = .005;             // area known to 0.5% (95%) or better
 export function tapePlan(s, Ad = adjustSurvey(s)) {
   const st = Ad.corrected, n = st.length, flags = st.map(x => !!x.curve);
@@ -266,23 +290,26 @@ export function tapePlan(s, Ad = adjustSurvey(s)) {
   const sigma = () => { let v = 0; for (let a = 0; a < m; a++) for (let b = 0; b < m; b++) v += g[a] * C[a][b] * g[b]; return Math.sqrt(Math.max(0, v)); };
   const inside = p => { let c = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) if ((ring[i].y > p.y) !== (ring[j].y > p.y) && p.x < (ring[j].x - ring[i].x) * (p.y - ring[i].y) / (ring[j].y - ring[i].y) + ring[i].x) c = !c; return c; };
   const line = (a, b, more) => ({ a, b, key: pairKey(a, b, n), length: Math.hypot(xy[a].x - xy[b].x, xy[a].y - xy[b].y), measured: tapes[pairKey(a, b, n)] || null, ...more });
-  const steps = xy.map((_, i) => line(i, (i + 1) % n, { side: true }));
+  const full = !!s.fullTape, steps = xy.map((_, i) => line(i, (i + 1) % n, { side: true })).filter(t => full || t.measured);
   const no = new Set(s.noTape || []); steps.forEach(t => { if (no.has(t.key) && !t.measured) t.skipped = true; else add(t.a, t.b); });
   for (const [k, d] of Object.entries(tapes)) { const q = DIAG.exec(k); if (q && d > 0 && +q[2] < n) { add(+q[1], +q[2]); steps.push(line(+q[1], +q[2])); } }
-  const free = [];
+  const free = [], walls = obstacles(s.features, st, pl);
+  if (!full) for (let i = 0; i < n; i++) if (!(tapes[i] > 0) && !no.has(String(i))) free.push([i, (i + 1) % n, true]);
   for (let a = 0; a < n; a++) for (let b = a + 2; b < n; b++) {
     const key = pairKey(a, b, n); if (!key.startsWith('d') || tapes[key] > 0 || no.has(key)) continue;
-    if ([.1, .3, .5, .7, .9].every(t => inside({ x: xy[a].x + (xy[b].x - xy[a].x) * t, y: xy[a].y + (xy[b].y - xy[a].y) * t }))) free.push([a, b]);
+    if ([.1, .3, .5, .7, .9].every(t => inside({ x: xy[a].x + (xy[b].x - xy[a].x) * t, y: xy[a].y + (xy[b].y - xy[a].y) * t })) && !blocked(xy[a], xy[b], walls)) free.push([a, b]);
   }
   const take = more => {
-    let best = null; free.forEach((f, i) => { const v = gain(...f); if (!best || v > best.v) best = { v, i }; });
-    if (!best) return false; const [f] = free.splice(best.i, 1); add(...f); steps.push(line(...f, more)); return true;
+    let best = null; free.forEach((f, i) => { const v = gain(f[0], f[1]) * (f[2] ? SIDE_EASE : 1) / (1 + Math.hypot(xy[f[0]].x - xy[f[1]].x, xy[f[0]].y - xy[f[1]].y) / 90); if (!best || v > best.v) best = { v, i }; });
+    if (!best) return false; const [f] = free.splice(best.i, 1); add(f[0], f[1]); steps.push(line(f[0], f[1], f[2] ? { side: true } : more)); return true;
   };
   // Enough lines to make the shape rigid where that is few, then more until the goal.
   const cross = () => steps.length - n, rigid = Math.min(n - 3, 8);
-  while (n > 3 && (cross() < rigid || (cross() < n && 1.96 * sigma() / A0 > PLAN_GOAL)) && take()) ;
+  const hope = Math.max(1, Ad.P.sigmaArea / Math.max(1e-9, Ad.linear || Ad.P.sigmaArea));      // how much too hopeful the formula is here
+  if (!full) while (steps.length < 2 * n && 1.96 * hope * sigma() / A0 > FEW_GOAL && take()) ;
+  else while (n > 3 && (cross() < rigid || (cross() < n && 1.96 * sigma() / A0 > PLAN_GOAL)) && take()) ;
   // Check lines: chosen so that a slip in any one length shows up. free share = how much of a slip the other lengths would reveal.
-  for (let c = 0; c < 3 && n > 3; c++) {
+  for (let c = 0; full && c < 3 && n > 3; c++) {
     const all = steps.filter(t => !t.skipped).map(t => { const q = row(t.a, t.b), u = Cv(q), v = tapeSigma(q.D) ** 2; return { u, v, q: dot(q, u) }; });
     if (all.every(t => 1 - t.q / t.v > SHOWS)) break;
     let best = null;
@@ -291,7 +318,7 @@ export function tapePlan(s, Ad = adjustSurvey(s)) {
     const [f] = free.splice(best.i, 1); add(...f); steps.push(line(...f, { check: true }));
   }
   const left = steps.filter(t => !t.measured && !t.skipped);
-  return { steps, left, skipped: no.size, done: steps.filter(t => t.measured).length, after: 1.96 * sigma(), now: 1.96 * Ad.P.sigmaArea, area: A0 };
+  return { steps, left, full, walls: walls.length, skipped: no.size, done: steps.filter(t => t.measured).length, after: 1.96 * sigma(), small: 1.96 * Ad.P.sigmaArea / A0 <= FEW_GOAL, now: 1.96 * Ad.P.sigmaArea, area: A0 };
 }
 
 // New corner halfway along side i (i → i+1); the user then drags it into place.
@@ -303,14 +330,14 @@ export function insertStation(s, i) {
   while (s.stations.some(x => x.id === base + k)) k++;
   const onCurve = !!(a.curve || b.curve);
   s.stations.splice(i + 1, 0, { ...(onCurve ? { curve: true } : {}), id: base + k, ...mid(a, b), acc: Math.max(a.acc, b.acc), n: 0, added: true, manual: mid(ca, cb) });
-  s.tapes = rekey(s.tapes, n + 1, j => j === i ? null : j > i ? j + 1 : j, j => j > i ? j + 1 : j);
+  rekeyAll(s, n + 1, j => j === i ? null : j > i ? j + 1 : j, j => j > i ? j + 1 : j);
   return i + 1;
 }
 export function deleteStation(s, i) {
   const n = s.stations.length;
   if (n <= 3) throw new Error('At least 3 corners are needed.');
   s.stations.splice(i, 1);
-  s.tapes = rekey(s.tapes, n - 1, j => j === i || j === (i - 1 + n) % n ? null : j > i ? j - 1 : j, j => j === i ? null : j > i ? j - 1 : j);
+  rekeyAll(s, n - 1, j => j === i || j === (i - 1 + n) % n ? null : j > i ? j - 1 : j, j => j === i ? null : j > i ? j - 1 : j);
 }
 
 // Turns the straight side i into a curve with `count` pegs spread along it. Its tape length stays, as the straight line between the ends.
@@ -322,6 +349,6 @@ export function curveSide(s, i, count = 3) {
   for (let j = 1; j <= count; j++) { while (s.stations.some(x => x.id === base + k)) k++; pegs.push({ id: base + k++, curve: true, ...mix(a, b, j / (count + 1)), acc: Math.max(a.acc, b.acc), n: 0, added: true, manual: mix(A, B, j / (count + 1)) }); }
   s.stations.splice(i + 1, 0, ...pegs);
   const mv = j => j > i ? j + count : j;
-  s.tapes = rekey(s.tapes, n, j => j === i ? null : mv(j), mv);
+  rekeyAll(s, n, j => j === i ? null : mv(j), mv);
   if (d > 0) s.tapes[pairKey(i, (i + count + 1) % n, n)] = d;
 }

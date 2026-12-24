@@ -2,7 +2,11 @@
 export const FENCE_DEFAULTS = {
   type: 'wire', height: 1.524, depth: 0.6096, spacing: 2.4384, lines: 3, wallLines: 0, extra: 5, roll: 200, perKg: 0, meshRoll: 15,
   stays: true, concrete: true, post: 0.1524, hole: 0.3048, block: 'b6', off: [], gates: [],
+  // Weight of one roll (kg), unit the rolls are sold in, and prices in rupees. 0 = not entered.
+  rollKg: 0, meshKg: 0, rollUnit: 'm', wireBy: 'kg', meshBy: 'roll', wholeRolls: true,
+  pPost: 0, pStay: 0, pWire: 0, pMesh: 0, pBlock: 0, pCement: 0, pSand: 0, pStone: 0, pGate: 0, pLabour: 0, pOther: 0,
 };
+export const SOLD_BY = { kg: 'kg', roll: 'roll', m: 'metre', ft: 'foot' };
 // Sizes without the 10 mm joint: length, height, thickness (m)
 export const BLOCKS = {
   b4: { name: 'Concrete block, 4 inch wall', s: [.4, .2, .1] }, b6: { name: 'Concrete block, 6 inch wall', s: [.4, .2, .15] }, b8: { name: 'Concrete block, 8 inch wall', s: [.4, .2, .2] },
@@ -32,7 +36,7 @@ export function fenceQuantities(P, opt) {
   r.stays = o.type !== 'wall' && o.stays ? [...ends].reduce((a, i) => a + (turns(i) ? 0 : on(i) && on(i - 1) ? 2 : 1), 0) + r.gatePosts : 0;
   const k = 1 + o.extra / 100;
   r.lines = o.type === 'wall' ? o.wallLines : o.lines;
-  r.wire = r.run * r.lines; r.wireBuy = r.wire * k; r.rolls = o.roll > 0 ? up(r.wireBuy / o.roll) : 0; r.kg = o.perKg > 0 ? r.wireBuy / o.perKg : 0;
+  r.wire = r.run * r.lines; r.wireBuy = r.wire * k; r.rolls = o.roll > 0 ? up(r.wireBuy / o.roll) : 0; r.kg = o.rollKg > 0 && o.roll > 0 ? (o.wholeRolls ? r.rolls * o.rollKg : r.wireBuy / o.roll * o.rollKg) : o.perKg > 0 ? r.wireBuy / o.perKg : 0;
   r.lineHeights = o.type === 'wall' ? [] : Array.from({ length: r.lines }, (_, i) => (i + 1) * (o.height - .05) / r.lines);
   if (o.type === 'mesh') { r.meshLength = r.run * k; r.meshArea = r.run * o.height; r.meshRolls = o.meshRoll > 0 ? up(r.meshLength / o.meshRoll) : 0; }
   const mix = (v, dry, c, s, a) => { const u = v * dry / (c + s + a); return { bags: u * c * 1440 / 50, sand: u * s, stone: u * a }; };      // cement 1440 kg/m³, 50 kg bags
@@ -50,4 +54,30 @@ export function fenceQuantities(P, opt) {
   }
   if (r.cornerPosts + r.linePosts === 0 && !r.run) r.errors.push('Choose at least one side.');
   return r;
+}
+
+// Cost from the quantities and the prices entered. rows: [name, how it was worked out, amount]; missing: what still needs a price.
+const num = (v, d = 0) => v.toLocaleString('en-IN', { maximumFractionDigits: d });
+export const rupees = v => '₹' + Math.round(v).toLocaleString('en-IN');
+export function fenceCost(o, r) {
+  const rows = [], missing = [], each = (name, qty, unit, price, d = 0) => { if (!(qty > 0)) return; if (price > 0) rows.push([name, `${num(qty, d)} ${unit} × ₹${num(price, 2)}`, qty * price]); else missing.push(name.toLowerCase()); };
+  const roll = (name, len, size, rolls, kg, by, price) => {
+    if (!(len > 0)) return;
+    if (!(price > 0)) return missing.push(name.toLowerCase());
+    const buy = o.wholeRolls && size > 0 ? rolls * size : len;
+    if (by === 'kg' && !(kg > 0)) return missing.push(`${name.toLowerCase()} (enter the weight of one roll)`);
+    if (by === 'roll' && !(size > 0)) return missing.push(`${name.toLowerCase()} (enter the length of one roll)`);
+    each(name, by === 'kg' ? kg : by === 'roll' ? rolls : by === 'm' ? buy : buy / .3048, by === 'kg' ? 'kg' : by === 'roll' ? (rolls === 1 ? 'roll' : 'rolls') : by === 'm' ? 'm' : 'ft', price, by === 'kg' ? 1 : 0);
+  };
+  each(o.type === 'wall' ? 'Wall pillars' : 'Pillars', r.posts, 'pillars', o.pPost);
+  each('Support pillars', r.stays, 'pillars', o.pStay || o.pPost);
+  if (o.type === 'mesh') roll('Chain link mesh', r.meshLength, o.meshRoll, r.meshRolls, o.meshRoll > 0 && o.meshKg > 0 ? (o.wholeRolls ? r.meshRolls : r.meshLength / o.meshRoll) * o.meshKg : 0, o.meshBy, o.pMesh);
+  if (r.lines) roll('Barbed wire', r.wireBuy, o.roll, r.rolls, r.kg, o.wireBy, o.pWire);
+  if (o.type === 'wall') each('Blocks or bricks', r.blocks, 'pieces', o.pBlock);
+  if (r.mats.bags > .01) { each('Cement', Math.ceil(r.mats.bags - 1e-6), 'bags', o.pCement); each('Sand', r.mats.sand / .3048 ** 3, 'cu ft', o.pSand); each('Stone chips', r.mats.stone / .3048 ** 3, 'cu ft', o.pStone); }
+  each('Gates', r.gates, r.gates === 1 ? 'gate' : 'gates', o.pGate);
+  each('Labour', r.run / .3048, 'ft of fence', o.pLabour);
+  if (o.pOther > 0) rows.push(['Transport and other', '', o.pOther]);
+  const total = rows.reduce((q, x) => q + x[2], 0);
+  return { rows, missing, total, perFoot: r.run > 0 ? total / (r.run / .3048) : 0 };
 }

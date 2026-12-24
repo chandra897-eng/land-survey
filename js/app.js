@@ -160,11 +160,11 @@ $('btnTransfer').onclick = () => show('transfer');
 // ---------------- OBJECTS ON THE PLAN ----------------
 let objectsUI = null;
 // Length inputs in the user's tape unit. readLen returns metres.
-const lenInputs = (key, m) => {
-  const u = cfg.tapeUnit, v = m > 0 ? R.toFtIn(m) : null, f = (p, val, ph) => `<span class="unit-in"><input data-len="${key}" data-p="${p}" type="number" inputmode="decimal" step="any" min="0" value="${val}" aria-label="${ph}"><i>${ph}</i></span>`;
+const lenInputs = (key, m, u = cfg.tapeUnit) => {
+  const v = m > 0 ? R.toFtIn(m) : null, f = (p, val, ph) => `<span class="unit-in"><input data-len="${key}" data-p="${p}" type="number" inputmode="decimal" step="any" min="0" value="${val}" aria-label="${ph}"><i>${ph}</i></span>`;
   return `<span class="len-in">${u === 'ft' ? f('a', v ? v.ft : '', 'ft') + f('b', v ? v.inch : '', 'in') : f('a', m > 0 ? +m.toFixed(3) : '', 'm')}</span>`;
 };
-const readLen = key => readTape(document.querySelector(`[data-len="${key}"][data-p="a"]`), document.querySelector(`[data-len="${key}"][data-p="b"]`), cfg.tapeUnit);
+const readLen = (key, u = cfg.tapeUnit) => readTape(document.querySelector(`[data-len="${key}"][data-p="a"]`), document.querySelector(`[data-len="${key}"][data-p="b"]`), u);
 function renderObjects(id) {
   const s = S.getSurvey(id); if (!s) return back();
   objectsUI = objectsUI || createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save: S.saveSurvey, stationsOf: x => correctedView(x).sc.stations,
@@ -176,7 +176,7 @@ function renderObjects(id) {
 let fenceUI = null;
 function renderFence(id) {
   const s = S.getSurvey(id); if (!s) return back();
-  fenceUI = fenceUI || createFenceUI({ $, esc, toast, lenInputs, readLen, fmtLen: m => R.fmtTape(m, cfg.tapeUnit), save: S.saveSurvey, shareText,
+  fenceUI = fenceUI || createFenceUI({ $, esc, toast, lenInputs: (k, m) => lenInputs(k, m, 'ft'), readLen: k => readLen(k, 'ft'), fmtLen: m => R.fmtTape(m, 'ft'), save: S.saveSurvey, shareText,
     makePDF: (html, name, foot) => savePDF(PDF.layoutPages(html, foot), name) });
   fenceUI(s, correctedView(s).P);
 }
@@ -728,10 +728,10 @@ const editTape = (s, i, cancelLabel) => tapePair(s, i, (i + 1) % s.stations.leng
 async function tapePair(s, ia, ib, cancelLabel = 'Cancel', i = `d${Math.min(ia, ib)}-${Math.max(ia, ib)}`) {
   const a = s.stations[ia], b = s.stations[ib], straight = a.curve || b.curve || typeof i === 'string';
   const pa = A.stationCorrected(a), pb = A.stationCorrected(b);
-  const d = await askTape({ title: `${straight ? 'Straight line' : 'Tape length'} ${a.id} to ${b.id}`, straight, value: s.tapes?.[i], gps: G.inverse(pa.lat, pa.lon, pb.lat, pb.lon).s, limit: A.sideLimit(a, b), cancelLabel });
+  const d = await askTape({ title: `${straight ? 'Straight line' : 'Tape length'} ${a.id} to ${b.id}`, straight, value: s.tapes?.[i], slope: A.slopeOf(s, i), gps: G.inverse(pa.lat, pa.lon, pb.lat, pb.lon).s, limit: A.sideLimit(a, b), cancelLabel });
   if (d == null) return false;
   s.tapes = s.tapes || {};
-  if (d === 0) delete s.tapes[i]; else s.tapes[i] = d;
+  A.setTape(s, i, d, askTape.info);
   S.saveSurvey(s);
   if (run && run.phase !== 'done') updateGuide();
   return true;
@@ -745,8 +745,43 @@ function readTape(big, small, unit) {
   return x < 0 || y < 0 ? NaN : +(unit === 'ft' ? (x + y / 12) * G.FT : x).toFixed(4);
 }
 // Tape dialog. Resolves to metres, 0 = remove, null = not entered.
-async function askTape({ title, value, gps, limit, straight, source = 'GPS says', cancelLabel = 'Cancel' }) {
-  let parts = 0, warned = null, result = null;
+// Long line: GPS leads the person from corner to corner and says where each stick goes, so a short tape can go stick to stick.
+// Standing on the first corner cancels most of the GPS error: the same shift is applied to every reading after it.
+async function walkLine(s, a, b, D) {
+  const u = cfg.tapeUnit, f = m => u === 'ft' ? `${Math.round(m / G.FT)} ft` : `${m.toFixed(1)} m`, opts = u === 'ft' ? [50, 100, 165].map(v => v * G.FT) : [15, 30, 50];
+  let len = opts.includes(cfg.reach) ? cfg.reach : opts[1], n = 1, k = 0, shift = null, rec = null, near = [];
+  const pl = G.localPlane([a, b]), A0 = pl.project(a.lat, a.lon), B0 = pl.project(b.lat, b.lon), L = Math.hypot(B0.x - A0.x, B0.y - A0.y), ux = (B0.x - A0.x) / L, uy = (B0.y - A0.y) / L;
+  const count = () => { n = Math.max(2, Math.ceil(D / len - 1e-6)); };
+  const p = modal(`<h3>${esc(a.id)} to ${esc(b.id)}, about ${f(D)}</h3><div id="wBody"></div>`, [{ label: 'Close', value: false }, { label: 'All sticks placed: enter length', value: true, cls: 'primary' }]);
+  const start = () => { count(); $('wBody').innerHTML = `<p class="hint">Your tape is</p><div class="row gap">${opts.map((o, i) => `<button class="btn sm ${o === len ? 'primary' : ''}" type="button" data-o="${i}">${f(o)}</button>`).join('')}</div>
+      <p>${D <= len ? 'Your tape reaches in one pull, so a stick is only to keep it straight. ' : ''}You need <b>${n - 1} stick${n > 2 ? 's' : ''}</b> on the way, one every <b>${f(D / n)}</b>.</p>
+      <ol class="hint"><li>Put a tall pole with a bright cloth at <b>${esc(b.id)}</b>.</li><li>Stand on <b>${esc(a.id)}</b>, hold still and tap Start.</li><li>Walk towards ${esc(b.id)}. The app says where each stick goes.</li><li>Look back along the sticks and move any that is out of line, then tape from stick to stick.</li></ol>
+      <button class="btn primary big wide" type="button" id="wGo">I am at ${esc(a.id)}: Start</button><p class="hint" id="wMsg"></p>`;
+    $('wBody').querySelectorAll('[data-o]').forEach(x => x.onclick = () => { len = cfg.reach = opts[+x.dataset.o]; S.saveSettings(cfg); start(); });
+    $('wGo').onclick = () => { $('wGo').disabled = true; if (s.practice) { const sim = GPS.startSimulation(a); sim.corners = [a, b]; sim.pos = { lat: a.lat, lon: a.lon }; } else GPS.startGPS(); GPS.keepAwake(true);
+      rec = new GPS.Recorder({ seconds: 10, maxAcc: 25, onProgress: q => { if ($('wMsg')) $('wMsg').textContent = `Hold still… ${Math.min(10, Math.floor(q.elapsed))} of 10 seconds. ${GPS.gpsError() || ''}`; },
+        onDone: r => { rec = null; const q = pl.project(r.lat, r.lon); shift = { x: A0.x - q.x, y: A0.y - q.y }; k = 1; GPS.simulator()?.walkTo(1); live(); }, onFail: m => { rec = null; $('wGo').disabled = false; $('wMsg').textContent = m; } }); }; };
+  const live = () => { $('wBody').innerHTML = `<div class="next-tape"><small id="wT"></small><b id="wD">…</b><span id="wS"></span></div><div id="wPic"></div><p class="hint" id="wAcc"></p>
+      <button class="btn primary big wide" type="button" id="wPut"></button><p class="hint">GPS brings you close. Use your eyes for the final spot: the stick must stand in line between ${esc(a.id)} and the pole at ${esc(b.id)}.</p>`;
+    $('wPut').onclick = () => { k++; if (k >= n) { $('wBody').innerHTML = `<div class="okbox"><b>All ${n - 1} sticks are placed ✓</b> Check that they stand in one line. Then tape from ${esc(a.id)} to the first stick, and on to ${esc(b.id)}. Enter each piece with <b>Add another piece</b>.</div>`; return; } show1(); };
+    show1(); };
+  const show1 = () => { if (!$('wPut')) return; $('wT').textContent = `Stick ${k} of ${n - 1}`; $('wPut').textContent = `Stick ${k} placed`;
+    if (!near.length) return;
+    const x = near.reduce((q, v) => q + v.x, 0) / near.length + shift.x - A0.x, y = near.reduce((q, v) => q + v.y, 0) / near.length + shift.y - A0.y;
+    const go = L * k / n - (x * ux + y * uy), side = x * uy - y * ux;                   // side + = right of the line when facing b
+    $('wD').textContent = Math.abs(go) < 1 ? 'Stop here' : go > 0 ? `Go ahead ${f(go)}` : `Go back ${f(-go)}`;
+    $('wS').textContent = Math.abs(side) < 1 ? 'You are on the line' : `Step ${f(Math.abs(side))} to the ${side > 0 ? 'left' : 'right'}`;
+    $('wAcc').textContent = `Facing ${b.id}. GPS ±${near.at(-1).acc.toFixed(0)} m, less after starting at ${a.id}.`;
+    const X = 60 + Math.max(-45, Math.min(45, side * 6)), Y = 20 + Math.max(0, Math.min(90, go * 3));
+    $('wPic').innerHTML = `<svg viewBox="0 0 120 130" style="display:block;height:150px;margin:0 auto" role="img" aria-label="You and the next stick"><path d="M60 4V126" stroke="#13202c" stroke-width="2" stroke-dasharray="5 4"/><path d="M60 8v16M52 24h16" stroke="#c00000" stroke-width="4" stroke-linecap="round"/><circle cx="${X}" cy="${Y}" r="8" fill="#1677ff" stroke="#fff" stroke-width="3"/></svg>`; };
+  const off = GPS.onFix(q => { if (!q || !shift) return; near.push({ ...pl.project(q.lat, q.lon), acc: q.acc }); near = near.slice(-3); show1(); });
+  start();
+  const v = await p; rec?.cancel(); off(); GPS.stopGPS(); GPS.keepAwake(false); return v;
+}
+async function askTape({ title, value, gps, limit, straight, slope = null, open = false, source = 'GPS says', cancelLabel = 'Cancel' }) {
+  let parts = 0, warned = null, result = null, rise = slope?.rise || 0, deg = slope?.deg || 0, stopTilt = null, sloped = false;
+  askTape.info = null; if (slope && !slope.pieces) value = slope.along;
+  const flat = d => deg > 0 ? d * Math.cos(deg * Math.PI / 180) : rise > 0 ? (rise < d ? Math.sqrt(d * d - rise * rise) : NaN) : d;      // tape along a slope → level distance
   const unit = () => cfg.tapeUnit;
   const fill = m => { const v = R.toFtIn(m || 0); $('tA').value = m ? (unit() === 'ft' ? v.ft : m.toFixed(2)) : ''; if ($('tB')) $('tB').value = m && unit() === 'ft' && v.inch ? v.inch : ''; };
   const draw = m => {
@@ -756,32 +791,52 @@ async function askTape({ title, value, gps, limit, straight, source = 'GPS says'
     $('modalCard').querySelectorAll('[data-u]').forEach(b => b.classList.toggle('primary', b.dataset.u === u));
     $('tGps').textContent = `${source} about ${R.fmtTape(gps, u)}.`;
     $('tSum').textContent = parts ? `Added so far: ${R.fmtTape(parts, u)}. Enter the next piece.` : '';
-    fill(m);
+    fill(m); $('tIn').oninput = showFlat; slopeIn(); showFlat();
   };
   const say = t => { $('tMsg').hidden = !t; $('tMsg').textContent = t || ''; };
   const read = () => readTape($('tA'), $('tB'), unit());
+  const showFlat = () => { const d = read(), f = flat(d); $('tFlat').textContent = !(rise > 0 || deg > 0) ? '' : !(d > 0) ? 'Now enter the tape length above.' : !(f > 0) ? 'The height cannot be more than the tape length.' : `Level distance: ${R.fmtTape(f, unit())}. This is what is saved.`; };
+  const slopeIn = () => { $('tRise').innerHTML = `One end is higher by${lenInputs('tH', rise)}`; $('tRise').querySelectorAll('input').forEach(i => i.oninput = () => { rise = readLen('tH') || 0; if (rise > 0) { deg = 0; $('tDeg').value = ''; } showFlat(); }); };
   const check = () => {
-    const d = read(), tot = +(parts + d).toFixed(4);
+    const d = flat(read()), tot = +(parts + d).toFixed(4);
     if (!(d >= 0) || !(tot > 0)) { say('Enter the measured length.'); return false; }
     if (Math.abs(tot - gps) > limit && warned !== tot) {
       warned = tot;
       say(`You entered ${R.fmtTape(tot, unit())}, but ${source === 'GPS says' ? source : 'the app expects'} about ${R.fmtTape(gps, unit())}. Check the tape and the number. If it is right, tap Save again.`);
       return false;
     }
-    result = tot; return true;
+    result = tot; stopTilt?.(); const on = rise > 0 || deg > 0;
+    askTape.info = parts ? (sloped || on ? { along: tot, pieces: true } : null) : on ? { along: read(), ...(deg > 0 ? { deg } : { rise }) } : null; return true;
   };
   const p = modal(`<h3>${esc(title)}</h3>
     <div class="row gap"><button class="btn sm" type="button" data-u="ft">Feet + inches</button><button class="btn sm" type="button" data-u="m">Metres</button></div>
     <div class="grid2" id="tIn"></div>
     <p id="tSum" class="hint"></p>
     <button class="btn sm wide" type="button" id="tMore">+ Side longer than the tape? Add another piece</button>
-    <p class="hint"><span id="tGps"></span> Hold the tape tight and level${straight ? ', <b>straight from point to point</b>, not around the bend' : ''}.</p>
+    <details class="slope" ${open || slope ? 'open' : ''}><summary>Does the ground go up or down here?</summary>
+      <p class="hint">Pull the tape straight from point to point, up the slope. Then give <b>one</b> of these and the app works out the level distance.</p>
+      <label id="tRise"></label>
+      <label>Or the slope of the tape<span class="unit-in one"><input id="tDeg" type="number" inputmode="decimal" step="any" min="0" max="60"><i>°</i></span></label>
+      <button class="btn sm wide" type="button" id="tTilt">Read the slope with this phone</button>
+      <p class="hint" id="tTiltMsg">Lay the phone on the tight tape, long side along it, screen up, then tap.</p>
+      <p class="hint"><b id="tFlat"></b></p>
+      <p class="hint">If there is a hump or a dip on the way, measure to the top first, tap <b>Add another piece</b>, then go on. Each piece has its own slope.</p></details>
+    <p class="hint"><span id="tGps"></span> Hold the tape tight and level, or use the slope help above${straight ? ', <b>straight from point to point</b>, not around the bend' : ''}.</p>
     <div class="warnbox" id="tMsg" hidden></div>`,
     [{ label: cancelLabel, value: null }, ...(value ? [{ label: 'Remove', value: 0, cls: 'danger' }] : []), { label: 'Save', value: 'save', cls: 'primary', check }]);
-  draw(value);
+  draw(value); if (deg > 0) { $('tDeg').value = +deg.toFixed(1); showFlat(); }
+  $('tDeg').oninput = () => { deg = Math.min(60, parseFloat($('tDeg').value) || 0); if (deg > 0) { rise = 0; slopeIn(); } showFlat(); };
+  $('tTilt').onclick = async () => {
+    const msg = t => { if ($('tTiltMsg')) $('tTiltMsg').textContent = t; }, none = 'This phone did not give its tilt. Use the height instead, or the Level in the Measure app.';
+    try { if (window.DeviceOrientationEvent?.requestPermission && await DeviceOrientationEvent.requestPermission() !== 'granted') return msg('Motion access was not allowed. Type the height or the degrees instead.'); } catch { return msg(none); }
+    stopTilt?.(); const got = [], on = e => { if (e.beta != null) got.push(e.beta); };
+    window.addEventListener('deviceorientation', on); msg('Hold still…');
+    const t = setTimeout(() => { stopTilt?.(); if (got.length < 3) return msg(none); const v = GPS.median(got.slice(got.length >> 1).map(Math.abs)); if (v > 60) return msg('Lay the phone flat on the tape, screen up, and tap again.'); $('tDeg').value = v.toFixed(1); $('tDeg').oninput(); msg(`Slope ${v.toFixed(1)}°.`); }, 2500);
+    stopTilt = () => { clearTimeout(t); window.removeEventListener('deviceorientation', on); stopTilt = null; };
+  };
   $('modalCard').querySelectorAll('[data-u]').forEach(b => b.onclick = () => { const m = read(); cfg.tapeUnit = b.dataset.u; S.saveSettings(cfg); draw(m > 0 ? m : 0); });
-  $('tMore').onclick = () => { const d = read(); if (!(d > 0)) return say('Enter the first piece, then tap this.'); parts = +(parts + d).toFixed(4); say(''); draw(0); $('tA').focus(); };
-  const v = await p;
+  $('tMore').onclick = () => { const d = flat(read()); if (!(d > 0)) return say('Enter the first piece, then tap this.'); parts = +(parts + d).toFixed(4); say(''); sloped = sloped || rise > 0 || deg > 0; rise = deg = 0; $('tDeg').value = ''; draw(0); $('tA').focus(); };
+  const v = await p; stopTilt?.();
   return v === 'save' ? result : v;
 }
 
@@ -934,7 +989,8 @@ function tallyBox(t, s) {
     ${t.complete ? `<tr><td>Gap back at ${esc(s.stations[0].id)} before adjusting</td><td class="r">${f(t.gap)}</td></tr><tr><td>Gap after adjusting</td><td class="r"><b>0</b></td></tr>` : ''}</tbody></table>`;
   const list = a => a.map(esc).join(', ');
   if (t.ok) return `<div class="okbox" style="margin-top:0"><b>Tallied ✓</b> All sides match your tape and the boundary closes at ${esc(s.stations[0].id)}.</div>${rows}`;
-  return `<div class="warnbox" style="margin-top:0"><b>Not tallied yet.</b>${t.missing.length ? `<br>Still to tape: <b>${list(t.missing)}</b>.` : ''}` +
+  if (!t.complete && !s.fullTape && !t.flagged.length && !t.unfit.length && !t.suspects?.length) return `<div class="okbox" style="margin-top:0"><b>No disagreement found.</b> Sides without a tape length are worked out from the other lengths and GPS.</div>${rows}`;
+  return `<div class="warnbox" style="margin-top:0"><b>Not tallied yet.</b>${s.fullTape && t.missing.length ? `<br>Still to tape: <b>${list(t.missing)}</b>.` : ''}` +
     (t.flagged.length ? `<br>Measure again, tape and GPS differ a lot: ${t.flagged.map(x => `<b>${esc(x.line)}</b> (tape ${f(x.measured)}, GPS ${f(x.gps)})`).join(', ')}.` : '') +
     (t.suspects?.length ? '<br>Some lengths do not agree. See the <b>tape guide</b> above for which to measure again.' : '') +
     (t.unfit.length ? `<br>These lengths cannot all be true together: <b>${list(t.unfit)}</b>.` : '') + `</div>${rows}`;
@@ -1009,14 +1065,20 @@ function renderResult(id, keepView = false) {
   const plan = A.tapePlan(s, Ad), next = plan?.left[0], sus = Ad.tally?.suspects || [], nm = t => `${esc(s.stations[t.a].id)}–${esc(s.stations[t.b].id)}`;
   const guideBox = !plan ? '' : `<h2 class="sec">Tape guide</h2><div class="card flat guide-card">
       <div class="bar"><i style="width:${Math.round(plan.done / Math.max(1, plan.done + plan.left.length) * 100)}%"></i></div>
-      <p class="hint" style="margin:6px 0 10px"><b>${plan.done} of ${plan.done + plan.left.length}</b> lengths measured.${sus.length ? '' : ` Area known to <b>± ${R.fmtArea(P.sigmaArea * 1.96, 'sqft')}</b>`}${next && !sus.length ? `, about ± ${R.fmtArea(plan.after, 'sqft')} when all are done` : ''}${sus.length ? '' : '.'}</p>
+      <p class="hint" style="margin:6px 0 10px"><b>${plan.done} of ${plan.done + plan.left.length}</b> lengths measured${plan.full ? ' (full check)' : ''}.${sus.length ? '' : ` Area known to <b>± ${R.fmtArea(P.sigmaArea * 1.96, 'sqft')}</b>`}${next && !sus.length ? `, about ± ${R.fmtArea(plan.after, 'sqft')} when all are done` : ''}${sus.length ? '' : '.'}</p>
       ${sus.length ? `<div class="warnbox" style="margin-top:0"><b>These lengths do not agree with each other.</b> Measure ${sus.length > 1 ? 'one of these' : 'this one'} again:${sus.map(x => `<br><b>${esc(x.line)}</b>: you entered ${R.fmtTape(x.measured, tu)}, the others say about ${about(x.should)} <button class="btn sm" data-step="${x.key}" style="margin-top:6px">Measure again</button>`).join('')}</div>` : ''}
       ${next ? `<div class="next-tape"><small>${next.side ? 'Next: along the boundary, straight from point to point' : next.check ? 'Next: check line, to catch a wrong reading' : 'Next: straight across the plot'}</small><b>${esc(s.stations[next.a].id)} → ${esc(s.stations[next.b].id)}</b><span>about ${about(next.length)}</span></div>
-      <div class="btn-grid"><button class="btn primary big span" data-step="${next.key}">Enter length ${nm(next)}</button><button class="btn" id="gMap">Show on the map</button><button class="btn" id="gNo">Can't measure this</button></div>`
-        : sus.length ? '' : `<div class="okbox" style="margin-top:0"><b>${plan.skipped ? 'Done, with some lines left out.' : 'Nothing is missing ✓'}</b> ${plan.done} lengths measured${Ad.tally?.ok ? ', and they all agree with each other' : ''}.</div>`}
-      <details ${guideOpen ? 'open' : ''} id="gList"><summary>All lengths in order</summary><div class="steps">${plan.steps.filter(t => !t.skipped).map((t, i) => `<button data-step="${t.key}" class="${t.measured ? 'done' : t === next ? 'now' : ''}"><i>${t.measured ? '✓' : i + 1}</i><b>${nm(t)}</b><span>${t.measured ? R.fmtTape(t.measured, tu) : `about ${about(t.length)}`}${t.check ? ' · check' : ''}</span></button>`).join('')}</div></details>
+      <div class="btn-grid"><button class="btn primary big span" data-step="${next.key}">Enter length ${nm(next)}</button><button class="btn" id="gMap">Show on the map</button><button class="btn" id="gNo">Can't measure this</button>${next.length > 15 ? '<button class="btn span" id="gWalk">Long line? Guide me along it</button>' : ''}</div>`
+        : sus.length ? '' : `<div class="okbox" style="margin-top:0"><b>${!plan.done ? 'No tape needed ✓' : plan.skipped && !plan.small && !plan.full ? 'Done, with some lines left out.' : plan.full ? 'Nothing is missing ✓' : 'Enough lengths ✓'}</b> ${!plan.done ? 'This plot is large enough for GPS alone to give the area within 2%.' : `${plan.done} lengths measured${Ad.tally?.ok ? ', and they all agree with each other' : ''}.`}</div>`}
+      <details ${guideOpen ? 'open' : ''} id="gList" ${plan.steps.length ? '' : 'hidden'}><summary>All lengths in order</summary><div class="steps">${plan.steps.filter(t => !t.skipped).map((t, i) => `<button data-step="${t.key}" class="${t.measured ? 'done' : t === next ? 'now' : ''}"><i>${t.measured ? '✓' : i + 1}</i><b>${nm(t)}</b><span>${t.measured ? R.fmtTape(t.measured, tu) : `about ${about(t.length)}`}${t.check ? ' · check' : ''}</span></button>`).join('')}</div></details>
+      ${next ? `<p class="hint">${plan.walls ? `The lines go around the ${plan.walls > 1 ? `${plan.walls} buildings` : 'building'} on your plan.` : 'Is a house in the way? Mark it on the plan above first, and the lines will go around it.'}</p>` : ''}
+      ${sus.length ? '' : plan.full ? '<button class="btn sm" id="gFull" style="margin-top:8px">Use the short list instead</button>' : !next ? '<p class="hint"><b>Submitting this plan?</b> The area is good, but a side you did not tape can be some feet out on the drawing. The full check adds every side and a few check lines, so the side lengths are exact and a wrong reading is found more surely.</p><button class="btn sm" id="gFull">Add the full check</button>' : ''}
       ${plan.skipped ? '<button class="btn sm" id="gBack" style="margin-top:8px">Bring back lines I could not measure</button>' : ''}
     </div>`;
+  // Slopes can be set at any time, for every length already measured
+  const slopeRow = t => { const q = A.slopeOf(s, t.key), less = q && !q.pieces ? q.along - q.flat : 0; return `<button data-slope="${t.key}"><b>${esc(t.line.replace(' (diagonal)', ''))}</b><span>${q ? q.pieces ? 'levelled piece by piece' : `${q.deg ? `${+q.deg.toFixed(1)}°` : `${R.fmtTape(q.rise, tu)} higher`}, −${R.fmtTape(less, tu)}` : 'level'}</span></button>`; };
+  const slopeBox = !Ad.tapes.length ? '' : `<h2 class="sec">Slope correction</h2><div class="card flat guide-card"><p class="hint" style="margin-top:0">A plan shows level distances. If the ground went up or down where you taped, tap that line and give its slope. The area is corrected at once.</p>
+      <div class="steps">${Ad.tapes.map(slopeRow).join('')}</div></div>`;
   if (plan) plan.steps.filter(t => !t.side).forEach(t => {
     const a = sc.stations[t.a], b = sc.stations[t.b], now = t === next;
     L.polyline([[a.lat, a.lon], [b.lat, b.lon]], { color: now ? '#ffd400' : '#39e06f', weight: now ? 5 : 2, opacity: t.measured ? .9 : now ? 1 : .55, dashArray: t.measured || now ? null : '4 7', interactive: false }).addTo(lg);
@@ -1039,8 +1101,6 @@ function renderResult(id, keepView = false) {
     ${notes}
     <div class="btn-grid mt"><button class="btn primary big span" id="rReport">View survey report (PDF)</button></div>
 
-    ${guideBox}
-
     <h2 class="sec">Rooms, trees and slopes</h2>
     <div class="card flat add-card">
       ${s.features?.length ? `<div class="obj-list">${Object.entries(s.features.reduce((a, f) => (a[f.type] = (a[f.type] || 0) + 1, a), {})).map(([k, n]) => `<span>${iconSVG(k, 30)}${esc(typeOf({ type: k }).name)}${n > 1 ? ` × ${n}` : ''}</span>`).join('')}</div>`
@@ -1048,6 +1108,9 @@ function renderResult(id, keepView = false) {
       <button class="btn primary wide" id="rObj">${s.features?.length ? 'Add or change objects' : 'Add to the plan'}</button>
       <label class="check"><input type="checkbox" id="rGrass" ${s.ground === 'grass' ? 'checked' : ''}> Grass over the whole plot</label>
     </div>
+
+    ${guideBox}
+    ${slopeBox}
 
     <h2 class="sec">Fence or compound wall</h2>
     <div class="card flat"><p class="hint" style="margin-top:0">Works out the pillars, wire, mesh or blocks for this boundary. It is only for you and is never printed on the survey.</p>
@@ -1170,14 +1233,22 @@ function renderResult(id, keepView = false) {
   $('resultBody').querySelectorAll('[data-step]').forEach(b => b.onclick = async () => {
     const t = plan.steps.find(x => x.key === b.dataset.step); if (!t || !readForm()) return;
     const A0 = s.stations[t.a], B0 = s.stations[t.b];
-    const d = await askTape({ title: `${A0.id} to ${B0.id}`, straight: !t.side || A0.curve || B0.curve, value: s.tapes[t.key], source: 'Expected', gps: sus.find(x => x.key === t.key)?.should ?? t.length, limit: A.sideLimit(A0, B0) });
+    const d = await askTape({ title: `${A0.id} to ${B0.id}`, straight: !t.side || A0.curve || B0.curve, value: s.tapes[t.key], slope: A.slopeOf(s, t.key), source: 'Expected', gps: sus.find(x => x.key === t.key)?.should ?? t.length, limit: A.sideLimit(A0, B0) });
     if (d == null) return;
-    if (d === 0) delete s.tapes[t.key]; else s.tapes[t.key] = d;
+    A.setTape(s, t.key, d, askTape.info);
     S.saveSurvey(s); renderResult(id, true);
+  });
+  $('resultBody').querySelectorAll('[data-slope]').forEach(b => b.onclick = async () => {
+    if (!readForm()) return; const k = b.dataset.slope, m = /^d(\d+)-(\d+)$/.exec(k), i = m ? +m[1] : +k, j = m ? +m[2] : (+k + 1) % s.stations.length, A0 = s.stations[i], B0 = s.stations[j], q = A.slopeOf(s, k);
+    if (q?.pieces && !await confirmBox('Already levelled', 'This line was measured in pieces, each with its own slope. To change it, measure all its pieces again.', 'Measure again')) return;
+    const d = await askTape({ title: `Slope of ${A0.id} to ${B0.id}`, straight: A0.curve || B0.curve, value: q?.pieces ? 0 : s.tapes[k], slope: q?.pieces ? null : q, open: true, gps: Ad.tapes.find(t => t.key === k).adjusted, source: 'Level distance now', limit: A.sideLimit(A0, B0) });
+    if (d == null) return; A.setTape(s, k, d, askTape.info); S.saveSurvey(s); renderResult(id, true);
   });
   if ($('gList')) $('gList').ontoggle = e => { guideOpen = e.target.open; };
   if ($('gMap')) $('gMap').onclick = () => { mapResult.fitBounds(L.latLngBounds(ll), { padding: [24, 24] }); scrollTo({ top: 0, behavior: 'smooth' }); };
   if ($('gNo')) $('gNo').onclick = () => { if (!readForm()) return; s.noTape = [...(s.noTape || []), next.key]; S.saveSurvey(s); renderResult(id, true); toast(next.side ? 'Left out. GPS is used for this side.' : 'Left out. The next best line is shown.'); };
+  if ($('gFull')) $('gFull').onclick = () => { if (!readForm()) return; if (s.fullTape) delete s.fullTape; else s.fullTape = true; S.saveSurvey(s); renderResult(id, true); };
+  if ($('gWalk')) $('gWalk').onclick = async () => { if (await walkLine(s, sc.stations[next.a], sc.stations[next.b], next.length)) $('resultBody').querySelector(`.guide-card .btn[data-step="${next.key}"]`)?.click(); };
   if ($('gBack')) $('gBack').onclick = () => { if (!readForm()) return; delete s.noTape; S.saveSurvey(s); renderResult(id, true); };
   $('resultBody').querySelectorAll('[data-bend]').forEach(b => b.onclick = () => { if (!readForm()) return; const x = s.stations[+b.dataset.bend]; if (b.dataset.v) x.bend = b.dataset.v; else delete x.bend; S.saveSurvey(s); renderResult(id, true); });
   $('resultBody').querySelectorAll('[data-tu]').forEach(b => b.onclick = () => { if (!readForm()) return; cfg.tapeUnit = b.dataset.tu; S.saveSettings(cfg); S.saveSurvey(s); renderResult(id, true); });
@@ -1186,9 +1257,9 @@ function renderResult(id, keepView = false) {
     if (a === b || (a + 1) % n === b || (b + 1) % n === a) return toast('Pick two corners that are not next to each other.');
     if (!readForm()) return;
     const k = `d${Math.min(a, b)}-${Math.max(a, b)}`, A0 = Ad.corrected[a], B0 = Ad.corrected[b];
-    const d = await askTape({ title: `Tape length ${s.stations[a].id} to ${s.stations[b].id}`, value: s.tapes[k], gps: G.inverse(A0.lat, A0.lon, B0.lat, B0.lon).s, limit: A.sideLimit(s.stations[a], s.stations[b]) });
+    const d = await askTape({ title: `Tape length ${s.stations[a].id} to ${s.stations[b].id}`, value: s.tapes[k], slope: A.slopeOf(s, k), gps: G.inverse(A0.lat, A0.lon, B0.lat, B0.lon).s, limit: A.sideLimit(s.stations[a], s.stations[b]) });
     if (d == null) return;
-    if (d === 0) delete s.tapes[k]; else s.tapes[k] = d;
+    A.setTape(s, k, d, askTape.info);
     S.saveSurvey(s); renderResult(id, true); toast('Area and tally updated');
   };
   $('resultBody').querySelectorAll('[data-deldiag]').forEach(b => b.onclick = () => { if (!readForm()) return; delete s.tapes[b.dataset.deldiag]; S.saveSurvey(s); renderResult(id, true); });

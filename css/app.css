@@ -305,3 +305,6 @@ ol.notes { font-size: 9px; line-height: 1.45; padding-left: 16px; margin: 4px 0;
 }
 
 .tbl td.c.b { white-space: nowrap; }
+
+.slope { margin: 12px 0; padding: 4px 14px; border-radius: 14px; background: #f1f5f4; } .slope summary { padding: 9px 0; font-weight: 650; }
+.rs i { left: 10px; right: auto; } .rs input, .sheet .rs input { padding: 11px 8px 11px 26px; } .sold { margin: 14px 0 4px; padding: 12px; border-radius: 14px; background: #f1f5f4; } .sold .len-in select { width: 62px; flex: none; margin: 0; } .fence-list .sum td { background: #e7f6ee; font-size: 17px; }

@@ -17,8 +17,34 @@ export function fromTies(a, b, da, db, side) {
   return G.offsetLatLon(a.lat, a.lon, dx / d * k - dy / d * h, dy / d * k + dx / d * h);
 }
 
+// Moves an object so that its nearest wall is at the measured distance from one or two sides of the boundary.
+// Returns { p: new reference point, off: largest difference left (m) }.
+export function fromGaps(f, gaps, stations) {
+  const bare = { ...f, gaps: null }, p0 = anchor(bare, stations), pl = G.localPlane(stations), ring = G.outline(stations), xy = ring.map(q => pl.project(q.lat, q.lon)), n = xy.length;
+  const rect = typeOf(f).geom === 'rect', r = rect ? 0 : dims(f).w / 2, pts = (rect ? footprint(bare, stations) : [centre(bare, stations)]).map(q => pl.project(q.lat, q.lon)), inw = G.shoelace(xy) > 0 ? 1 : -1, t = { x: 0, y: 0 };
+  const walls = gaps.map(g => { const k = stations.findIndex(q => q.id === g.a); if (k < 0) return null;
+    const segs = []; for (let i = 0; i < n; i++) if (ring[i].side === k) segs.push([xy[i], xy[(i + 1) % n]]);
+    return { d: g.d, segs }; }).filter(w => w && w.segs.length);
+  if (!walls.length) return null;
+  // distance is + on the inside of the boundary; a straight side counts as a full line, as when the tape is held square to the wall
+  const near = w => { let best = null;
+    for (const [a, b] of w.segs) { const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1e-9, nx = -dy / L * inw, ny = dx / L * inw;
+      for (const q of pts) { const vx = q.x + t.x - a.x, vy = q.y + t.y - a.y, u = (vx * dx + vy * dy) / L, d = vx * nx + vy * ny;
+        const o = w.segs.length === 1 ? 0 : Math.max(0, -u, u - L), e = Math.hypot(d, o) * (d < 0 ? -1 : 1); if (!best || Math.abs(e) + (e < 0 && !o ? -1e6 : 0) < best.k) best = { k: Math.abs(e) + (e < 0 && !o ? -1e6 : 0), e, nx, ny }; } }
+    return best; };
+  let off = 0;
+  for (let q = 0; q < 200; q++) { off = 0; for (const w of walls) { const b = near(w), m = w.d + r - b.e; off = Math.max(off, Math.abs(m)); t.x += b.nx * m; t.y += b.ny * m; } if (off < .001) break; }
+  return { p: G.offsetLatLon(p0.lat, p0.lon, t.x, t.y), off };
+}
+// Buildings and other solid things that a tape cannot pass through, as rings in the given plane.
+export function obstacles(features, stations, pl) {
+  return (features || []).filter(f => TYPES[f.type] && (f.type === 'mark' ? f.pts?.length > 2 : solid(f))).map(f => (f.type === 'mark' ? f.pts : outline(f, stations)).map(p => pl.project(p.lat, p.lon)));
+}
+export const blocked = (a, b, rings) => rings.some(r => inside({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, r) || r.some((p, i) => { const q = r[(i + 1) % r.length], s = (u, v, w) => (v.x - u.x) * (w.y - u.y) - (v.y - u.y) * (w.x - u.x); return s(a, b, p) * s(a, b, q) < 0 && s(p, q, a) * s(p, q, b) < 0; }));
+
 // Reference point of an object. Taped objects follow their corners when the boundary is corrected later.
 export function anchor(f, stations) {
+  if (f.gaps) { const g = fromGaps(f, f.gaps, stations); if (g && g.off < .05) return g.p; }
   if (f.tie) {
     const a = stations.find(s => s.id === f.tie.a), b = stations.find(s => s.id === f.tie.b);
     const p = a && b && fromTies(a, b, f.tie.da, f.tie.db, f.tie.side);

@@ -102,7 +102,7 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     L.polygon(ringOf(), { color: '#ff3b3b', weight: 3, fillOpacity: .05, interactive: false }).addTo(base);
     st.forEach(p => L.marker([p.lat, p.lon], { interactive: false, icon: L.divIcon({ className: '', html: `<div class="stn-label">${esc(p.id)}</div>`, iconSize: null, iconAnchor: [9, 10] }) }).addTo(base));
     warn(); drawFeatures(map, group, { ...s, stations: st }, { selected: sel, draggable: mode !== 'place', onPick: mode === 'place' ? null : id => select(id),
-      onMove: (id, c) => { const f = find(id), a = F.anchorFromCentre(f, c); delete f.tie; f.lat = a.lat; f.lon = a.lon; delete f.acc; f.src = 'map'; persist(); select(id); },
+      onMove: (id, c) => { const f = find(id), a = F.anchorFromCentre(f, c); delete f.tie; delete f.gaps; f.lat = a.lat; f.lon = a.lon; delete f.acc; f.src = 'map'; persist(); select(id); },
       onVertex: (id, i, p) => { find(id).pts[i] = p; persist(); select(id); } });
     if (draft?.pts?.length) {
       const c = TYPES[draft.type].color;
@@ -145,7 +145,7 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
   function start(type, like) {
     const t = TYPES[type];
     draft = { type, ...(like || {}), id: 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5) };
-    delete draft.tie; delete draft.name; delete draft.at; delete draft.acc;
+    delete draft.tie; delete draft.gaps; delete draft.name; delete draft.at; delete draft.acc;
     if (t.geom === 'rect') { draft.w ??= t.w; draft.l ??= t.l; draft.rot ??= 180; } else if (t.geom === 'round') draft.d ??= t.d; else draft.pts = [];
     mode = 'place'; sel = null; const at = focusLL();
     placeSheet(); centreOn(F.isInside(at, st) ? at : L.latLngBounds(ringOf()).getCenter(), Math.max(type === 'mark' ? 20 : 19, map.getZoom()));
@@ -258,6 +258,33 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     return await p ? out : null;
   }
 
+  // ---- Distance from the building to one or two sides of the boundary or compound wall ----
+  async function gapDialog(f) {
+    const ways = st.map((p, i) => ({ id: p.id, name: `${p.id}–${st[(i + 1) % st.length].id}` })), pl = G.localPlane(st), g0 = f.gaps;
+    const c = F.centre(f, st), C = pl.project(c.lat, c.lon), xy = st.map(p => pl.project(p.lat, p.lon));
+    const far = i => { const a = xy[i], b = xy[(i + 1) % xy.length], dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((C.x - a.x) * dx + (C.y - a.y) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(C.x - a.x - t * dx, C.y - a.y - t * dy); };
+    const az = i => Math.atan2(xy[(i + 1) % xy.length].y - xy[i].y, xy[(i + 1) % xy.length].x - xy[i].x), order = ways.map((_, i) => i).sort((a, b) => far(a) - far(b)), one = order[0], two = order.find(i => Math.abs(Math.sin(az(i) - az(one))) > .5) ?? -1;
+    const opt = (v, none) => (none ? '<option value="">None</option>' : '') + ways.map(w => `<option value="${esc(w.id)}" ${w.id === v ? 'selected' : ''}>${esc(w.name)}</option>`).join('');
+    let out = null;
+    const check = () => {
+      const say = m => { $('xMsg').hidden = false; $('xMsg').textContent = m; return false; }, gaps = [];
+      for (const [side, key] of [['gA', 'xGa'], ['gB', 'xGb']]) { const a = $(side).value, d = readTape(key); if (!a || !(d > 0)) continue; gaps.push({ a, d }); }
+      if (!gaps.length) return say('Enter at least one distance.');
+      if (gaps.length === 2 && gaps[0].a === gaps[1].a) return say('Pick two different sides.');
+      const r = F.fromGaps(f, gaps, st);
+      if (!r || r.off > .05) return say('These two distances do not fit together. Pick two sides that meet at a corner, and check the size and direction of the building.');
+      if (!F.isInside(F.centre({ ...f, tie: null, gaps: null, lat: r.p.lat, lon: r.p.lon }, st), st)) return say('This would put the building outside the boundary. Check the side and the distance.');
+      out = { gaps, lat: r.p.lat, lon: r.p.lon, src: 'tape' }; return true;
+    };
+    const p = modal(`<h3>Distance to the compound wall</h3>
+      <p>Measure from the building's <b>nearest wall</b> straight across to the boundary, square to it. Two sides that meet at a corner fix the exact place. One side also helps.</p>
+      <div class="tie"><label>Side<select id="gA">${opt(g0?.[0]?.a ?? ways[one].id)}</select></label><label>Distance${lenInputs('xGa', g0?.[0]?.d)}</label></div>
+      <div class="tie"><label>Second side<select id="gB">${opt(g0 ? g0[1]?.a : ways[two]?.id, true)}</select></label><label>Distance${lenInputs('xGb', g0?.[1]?.d)}</label></div>
+      <p class="hint">The distance is to the surveyed line. If that line is the outer face of the compound wall and you measured from its inner face, add the thickness of the wall.</p>
+      <div class="warnbox" id="xMsg" hidden></div>`, [{ label: 'Cancel', value: false }, { label: 'Place it', value: true, cls: 'primary', check }]);
+    return await p ? out : null;
+  }
+
   // ---- Sheet: what is this? ----
   function choose(id) {
     const f = find(id), fresh = f.type === 'mark', r = f.pts ? F.fitRect(f.pts) : F.dims(f), spot = focusLL();
@@ -287,7 +314,7 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     const t = typeOf(f), [o] = F.describe({ features: [f], stations: st }), row = (a, b) => `<div><span>${a}</span><b>${b}</b></div>`;
     let info = '';
     if (o.set) info = row(o.set.inside ? 'To boundary' : 'Outside or on boundary', `${fmtLen(o.set.d)} (${esc(o.set.side)})`);
-    if (f.src === 'gps') info += row('Placed by GPS', `±${f.acc} m`); else if (f.tie) info += row('Taped from', `${esc(f.tie.a)} and ${esc(f.tie.b)}`);
+    if (f.src === 'gps') info += row('Placed by GPS', `±${f.acc} m`); else if (f.gaps) info += row('Measured to', f.gaps.map(g => `${esc(g.a)}–${esc(st[(st.findIndex(p => p.id === g.a) + 1) % st.length].id)}: ${fmtLen(g.d)}`).join(', ')); else if (f.tie) info += row('Taped from', `${esc(f.tie.a)} and ${esc(f.tie.b)}`);
     if (o.length) info += row(t.geom === 'poly' ? 'Around' : 'Length', fmtLen(o.length));
     if (o.area) info += row('Size', `${G.fmtNum(o.area / G.FT ** 2, 0)} sq ft`);
     if (o.grade) info += row('Steepness', `${o.grade.toFixed(1)}%, 1 in ${(100 / o.grade).toFixed(1)}`);
@@ -301,6 +328,7 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
       <div class="warnbox" id="eWarn" hidden></div>
       <div class="facts">${info}</div>
       <p class="hint">Drag ${f.pts ? 'the round handles' : 'it on the map'} to move it.</p>
+      ${f.pts ? '' : `<button class="btn wide" id="eGap" style="margin-bottom:8px">${f.gaps ? 'Change distance to compound wall' : 'Distance to compound wall (optional)'}</button>`}
       <div class="actions three">${f.pts ? '' : `<button class="btn" id="eTape">${f.tie ? 'Change tape' : 'Tape it'}</button>`}${f.tie ? '<button class="btn" id="eFlip">Other side</button>' : ''}${f.type === 'slope' ? '<button class="btn" id="eRev">Reverse</button>' : ''}
         ${t.geom === 'line' && t.max !== 2 && f.pts.length > 2 ? `<button class="btn" id="eJoin">${f.closed ? 'Open the ends' : 'Join the ends'}</button>` : ''}${t.geom === 'line' && !f.closed ? '' : '<button class="btn" id="eAs">Change type</button>'}<button class="btn" id="eMore">Add another</button></div>`;
     const upd = fn => { fn(); persist(); select(id); };
@@ -319,7 +347,8 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
         const cur = f.rot ?? 180, best = [0, 90, 180, 270].map(k => G.norm360(br + k)).sort((x, y) => Math.abs((x - cur + 540) % 360 - 180) - Math.abs((y - cur + 540) % 360 - 180))[0]; turn(best); persist(); facts(f); };
     } else if (t.geom === 'round') len('eW', v => { if (v > 0) { f.d = v; delete f.marked; } });
     else if (f.type === 'slope') len('eF', v => { f.fall = v; });
-    if ($('eTape')) $('eTape').onclick = async () => { const r = await tapeDialog(f); if (r) { delete f.acc; upd(() => Object.assign(f, r)); centreOn(F.centre(f, st)); } };
+    if ($('eGap')) $('eGap').onclick = async () => { const r = await gapDialog(f); if (r) { delete f.acc; delete f.tie; upd(() => Object.assign(f, r)); centreOn(F.centre(f, st)); } };
+    if ($('eTape')) $('eTape').onclick = async () => { const r = await tapeDialog(f); if (r) { delete f.acc; delete f.gaps; upd(() => Object.assign(f, r)); centreOn(F.centre(f, st)); } };
     if ($('eFlip')) $('eFlip').onclick = () => upd(() => { f.tie.side *= -1; Object.assign(f, F.anchor(f, st)); });
     if ($('eRev')) $('eRev').onclick = () => upd(() => f.pts.reverse());
     if ($('eJoin')) $('eJoin').onclick = () => upd(() => { if (f.closed) delete f.closed; else tidy(f, true); });

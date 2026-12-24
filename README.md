@@ -101,9 +101,21 @@ Record the corner where the bend begins, tap **Curve starts at …**, then recor
 circular arcs, and the area is measured to the curve. On a finished survey, use **Edit** on a corner to turn its next side into a curve.
 
 ### Tape guide
-After the survey, the **Tape guide** says which length to measure next, about how long it is, and shows it on the map: first the sides
-(always straight from point to point), then the lines across the plot that fix the area best, then check lines. If a line is blocked, tap
-**Can't measure this** and the next best one is chosen. When lengths do not agree, it names the one to measure again.
+After the survey, the **Tape guide** says which length to measure next and about how long it is, and shows it on the map. It asks only for the
+few lines that fix the area best (to about 2% or better), fewer on large land. **Add the full check** asks for every side and some check
+lines: use it for a plan you will submit, because a side that was not taped can be some feet out on the drawing. Lines go around buildings already
+marked on the plan. If a line is blocked, tap **Can't measure this**. When lengths do not agree, the guide names the one to measure again.
+
+- **Slopes:** pull the tape along the ground, then give the height difference or the slope in degrees (the phone can read it). This can
+  also be done later under **Slope correction**.
+- **Long lines:** **Guide me along it** leads you from corner to corner with GPS and says where to put a stick for each tape length.
+
+### Distance from a building to the compound wall
+Open a building in **Add to the plan** and tap **Distance to compound wall**. Two sides that meet at a corner fix its exact place.
+
+### Fence cost
+The fence screen works in feet. Enter the price of a pillar, wire (by kg, roll, metre or foot, with the length and weight of a roll), cement, gates
+and labour to get a rough total. It is never printed on the survey.
 
 ### Grass
 
