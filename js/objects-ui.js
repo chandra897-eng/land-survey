@@ -87,12 +87,13 @@ export function drawFeatures(map, group, survey, { selected, fmt, draggable = fa
   return marks;
 }
 
-export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, esc, save, stationsOf, fmtLen, unit, readTape, lenInputs }) {
+export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, esc, save, stationsOf, fmtLen, fmtFt, unit, readTape, lenInputs }) {
   let map, group, base, me, live = null, s, st, mode, cat = 'build', sel = null, draft = null, onDone, off = null, rec = null, recent = [], ghostZoom;
   const sheet = () => $('objSheet');
   const ringOf = () => G.outline(st).map(p => [p.lat, p.lon]);
   const find = id => s.features.find(f => f.id === id);
   const persist = () => save(s);
+  const accFt = m => `±${Math.max(1, Math.round(m / G.FT))} ft`, inFt = f => ['path', 'road', 'steps'].includes(f.type);      // paths and steps are always in feet
   const WAY = f => f.type === 'path' || f.type === 'road', uid = () => 'f' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
   let trk = null;
 
@@ -284,10 +285,10 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
 
   // ---- The way to the land: walk it, or mark it on the picture ----
   async function addWay(type = 'path') {
-    const a = await modal(`<h3>Pathway to the land</h3><p><b>Walking it is the easiest way when it bends or has steps.</b> Start where the path meets your land, walk to the house or road, and the app draws every bend. You can also walk it the other way.</p>
-      <label>What is it?<select id="wT"><option value="path" ${type === 'path' ? 'selected' : ''}>Footpath</option><option value="road" ${type === 'road' ? 'selected' : ''}>Road</option></select></label><label>Width, if measured${lenInputs('wW')}</label>`,
+    const a = await modal(`<h3>Pathway to the land</h3><p><b>Walking it is the easiest way when it bends or has steps.</b> Start where the path meets your land, walk to the house or road, and the app draws every bend. You can also walk it the other way.</p><p><b>Stairs on the way?</b> The phone cannot feel them. Tap <b>Stairs start here</b> at the first step and <b>Stairs end here</b> at the last one.</p>
+      <label>What is it?<select id="wT"><option value="path" ${type === 'path' ? 'selected' : ''}>Footpath</option><option value="road" ${type === 'road' ? 'selected' : ''}>Road</option></select></label><label>Width, if measured${lenInputs('wW', 0, 'ft')}</label>`,
     [{ label: 'Mark it on the map', value: 'draw' }, { label: 'Walk it', value: 'walk', cls: 'primary' }, { label: 'Cancel', value: null }]);
-    if (!a) return; const t = $('wT').value, w = readTape('wW');
+    if (!a) return; const t = $('wT').value, w = readTape('wW', 'ft');
     if (a === 'walk') return walk(t, w > 0 ? w : undefined);
     start(t); if (w > 0) draft.w = w; toast('Begin where the path meets the land. Add a point at every bend; the line is drawn smooth.', 5000);
   }
@@ -300,20 +301,32 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
     const q = trk.fixes.at(-1);
     if (trk.on && f.acc <= 30 && (!q || G.quickDist(q, f) >= 1.5)) { trk.fixes.push({ lat: f.lat, lon: f.lon, acc: f.acc }); trk.line.addLatLng([f.lat, f.lon]); }
     if (trk.on || !trk.seen) { trk.seen = true; centreOn(f, Math.max(19, map.getZoom())); }
-    if ($('wLen')) { $('wLen').textContent = fmtLen(F.lineLength(trk.fixes)); $('wAcc').textContent = `±${Math.round(f.acc)} m`; $('wAcc').classList.toggle('bad', f.acc > 12); $('wGo').disabled = false; }
+    if ($('wLen')) { $('wLen').textContent = fmtFt(F.lineLength(trk.fixes)); $('wAcc').textContent = accFt(f.acc); $('wAcc').classList.toggle('bad', f.acc > 12); $('wGo').disabled = false; }
   }
   function walkSheet() {
-    const up = trk.steps.at(-1), open = up && up.j == null, began = trk.fixes.length > 0;
-    sheet().innerHTML = `<div class="sheet-head"><div class="obj-title">${iconSVG(trk.type, 40)}<div class="step-t">${!began && !trk.on ? 'Stand at one end of it' : open ? 'Walk to the end of the steps' : trk.on ? 'Walk along the middle' : 'Paused'}</div></div><button class="btn sm" id="wX">Cancel</button></div>
-      <div class="facts"><div><span>Walked</span><b id="wLen">${fmtLen(F.lineLength(trk.fixes))}</b></div><div><span>GPS</span><b id="wAcc">${trk.acc ? `±${Math.round(trk.acc)} m` : 'Finding…'}</b></div><div><span>Steps</span><b>${trk.steps.filter(x => x.j != null).length || 'None'}</b></div></div>
+    const up = trk.steps.at(-1), open = up && up.j == null, began = trk.fixes.length > 0, way = WAY(trk);
+    sheet().innerHTML = `<div class="sheet-head"><div class="obj-title">${iconSVG(trk.type, 40)}<div class="step-t">${!began && !trk.on ? 'Stand at one end of it' : open ? 'Go to the last step' : trk.on ? 'Walk along the middle' : 'Paused'}</div></div><button class="btn sm" id="wX">Cancel</button></div>
+      <div class="facts"><div><span>Walked</span><b id="wLen">${fmtFt(F.lineLength(trk.fixes))}</b></div><div><span>GPS</span><b id="wAcc">${trk.acc ? accFt(trk.acc) : 'Finding…'}</b></div>${way ? `<div><span>Stairs</span><b>${trk.steps.filter(x => x.j != null).map(x => x.n ? `${x.n} steps` : 'Marked').join(', ') || 'None'}</b></div>` : ''}</div>
       <div class="actions"><button class="btn ${trk.on ? '' : 'primary'} big ${trk.on || began ? '' : 'span'}" id="wGo" ${trk.acc ? '' : 'disabled'}>${trk.on ? 'Pause' : began ? 'Go on' : 'Start walking'}</button>
         ${began || trk.on ? '<button class="btn primary big" id="wEnd">Finish</button>' : ''}
-        ${trk.on ? `<button class="btn span ${open ? 'ok' : ''}" id="wStep">${open ? 'Steps end here' : 'Steps start here'}</button>` : ''}</div>
-      <p class="hint" style="margin:10px 0 0">Hold the phone up in front of you and walk slowly. Under thick trees GPS can be out by several metres; you can drag any bend into place afterwards.</p>`;
+        ${way && trk.on ? `<button class="btn big span ${open ? 'ok' : ''}" id="wStep">${iconSVG('steps', 30)} ${open ? 'Stairs end here' : 'Stairs start here'}</button>` : ''}</div>
+      ${way ? `<p class="hint" style="margin:10px 0 0"><b>${open ? 'Count the steps as you go. At the last one tap Stairs end here.' : trk.on ? 'At a staircase, tap Stairs start here on the first step.' : 'At a staircase, a button here marks where the steps start and end.'}</b></p>` : ''}
+      <p class="hint" style="margin:10px 0 0">Hold the phone up in front of you and walk slowly. Under thick trees GPS can be out by 10 to 30 feet; you can drag any bend into place afterwards.</p>`;
     $('wX').onclick = async () => { if (trk.fixes.length > 3 && !await confirmBox('Throw away this walk?', 'The path you walked will not be saved.', 'Throw away', 'danger')) return; endWalk(); menu(); };
     $('wGo').onclick = () => { trk.on = !trk.on; if (trk.on && GPS.isSimulating()) GPS.simulator().walkLoop(); walkSheet(); };
-    if ($('wEnd')) $('wEnd').onclick = async () => { const f = saveWalk(); if (!f) return; await askSteps(f); persist(); select(f.id); fit(f.pts); };
-    if ($('wStep')) $('wStep').onclick = () => { const i = Math.max(0, trk.fixes.length - 1); if (open) { if (i > up.i) up.j = i; else return toast('Walk along the steps first.'); } else trk.steps.push({ i }); walkSheet(); };
+    if ($('wEnd')) $('wEnd').onclick = async () => { const T = trk; if (open && !await stairsEnd()) return; if (trk !== T) return; const f = saveWalk(); if (!f) return; persist(); await askSteps(f); persist(); select(f.id); fit(f.pts); };
+    if ($('wStep')) $('wStep').onclick = () => { const i = Math.max(0, trk.fixes.length - 1); if (open) return stairsEnd(); trk.steps.push({ i }); walkSheet(); };
+  }
+  // At the last step: how many there were and which way they went, while it is still fresh
+  async function stairsEnd() {
+    const T = trk, x = T.steps.at(-1), j = Math.max(0, T.fixes.length - 1); let a = null;
+    const check = () => { const n = Math.round(+$('zN').value || 0), len = readTape('zL', 'ft'), rise = readTape('zR', 'ft'); if (!(n > 0)) { $('zMsg').hidden = false; return false; }
+      a = { n, down: $('zD').value === 'down', ...(len > 0 ? { tape: len } : {}), ...(rise > 0 ? { rise } : {}) }; return true; };
+    const p = await modal(`<h3>Stairs</h3><label>How many steps did you count?<input id="zN" type="number" inputmode="numeric" min="1" step="1"></label>
+      <label>Which way did you go?<select id="zD"><option value="down">Down the steps</option><option value="up">Up the steps</option></select></label>
+      <label>Length along the steps, if taped (optional)${lenInputs('zL', 0, 'ft')}</label><label>Height of one step (optional)${lenInputs('zR', 0, 'ft')}</label>
+      <div class="warnbox" id="zMsg" hidden>Enter how many steps there are.</div>`, [{ label: 'Not the end yet', value: null }, { label: 'Not stairs', value: 'no' }, { label: 'Save stairs', value: 'yes', cls: 'primary', check }]);
+    if (trk !== T || !p) return false; if (p === 'no') T.steps.pop(); else Object.assign(x, a, { j }); walkSheet(); return true;
   }
   function endWalk() { trk?.off?.(); trk?.line.remove(); trk = null; GPS.keepAwake(false); }
   let flights = [];
@@ -322,21 +335,34 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
     const c = F.cleanWalk(T.fixes), f = { id: uid(), type: T.type, src: 'walk', smooth: true, acc: +GPS.median(T.fixes.map(x => x.acc)).toFixed(1), pts: c.pts }; if (T.w) f.w = T.w;
     const r = BENDS.includes(T.type) && T.type !== 'trench' && T.type !== 'stream' ? F.joinLand(f, st, 10) : null;
     s.features.push(f); const len = F.lineLength(F.linePts(f));
-    flights = T.steps.map(x => { let a = c.share[x.i], b = c.share[x.j ?? T.fixes.length - 1]; if (r === 'turned') [a, b] = [1 - b, 1 - a]; return { at: a * len, len: (b - a) * len }; }).filter(x => x.len > .3);
+    flights = T.steps.map(x => { let a = c.share[x.i], b = c.share[x.j ?? T.fixes.length - 1]; if (r === 'turned') [a, b] = [1 - b, 1 - a]; 
+      // Taped, or as walked. Where the GPS did not notice the walk, one foot for each step.
+      const walked = (b - a) * len, long = Math.min(len, x.tape || (walked > .6 ? walked : (x.n || 0) * G.FT)), at = Math.max(0, Math.min(len - long, x.tape || walked <= .6 ? (a + b) / 2 * len - long / 2 : a * len));
+      return { at, len: long, ...(x.n ? { n: x.n, rise: x.rise, up: x.down === (r === 'turned') } : {}) }; }).filter(x => x.len > .3);
     endWalk(); if (r === false) toast('This path does not reach the land yet. Drag its nearest end to the boundary.', 5000); return f;
   }
-  async function askSteps(host) { for (const x of flights) { const q = await stepsDialog(host, x, flights.length > 1 ? flights.indexOf(x) + 1 : 0); if (q) s.features.push(q); } flights = []; F.settle(s.features, st); }
+  const flight = (f, x) => ({ id: uid(), type: 'steps', src: 'walk', of: { id: f.id, at: x.at, len: x.len, ...(x.up ? { up: true } : {}) }, ...(x.n ? { n: x.n } : {}), ...(x.rise ? { rise: x.rise } : {}), ...(f.w ? { w: f.w } : {}), pts: F.cut(F.linePts(f), x.at, x.at + x.len) });
+  async function askSteps(host) {
+    const all = flights; flights = [];
+    for (const x of all) { const q = x.n ? flight(host, x) : await stepsDialog(host, x, all.length > 1 ? all.indexOf(x) + 1 : 0); if (q) s.features.push(q); }
+    if (!all.length) await anyStairs(host); F.settle(s.features, st);
+  }
+  // A finished footpath without stairs: ask once, so that they are not forgotten
+  async function anyStairs(host) {
+    if (host.type !== 'path' || !await modal('<h3>Are there stairs on this path?</h3><p>If there are, enter how many steps and where they begin. You can also add them later: tap the path, then <b>Add steps on this path</b>.</p>', [{ label: 'No stairs', value: false }, { label: 'Add stairs', value: true, cls: 'primary' }])) return;
+    const q = await stepsDialog(host, null); if (q) s.features.push(q);
+  }
   // Steps lie on a path: how far along it they begin, how long they are, how many, and which way they go down.
   async function stepsDialog(host, x, no = 0, old) {
     const L = F.lineLength(F.linePts(host)); let out = null, k = old?.of || x || {};
-    const check = () => { const say = m => { $('xMsg').hidden = false; $('xMsg').textContent = m; return false; }, at = readTape('sAt') || 0, len = readTape('sLen'), n = Math.round(+$('sN').value || 0), rise = readTape('sR');
-      if (!(len > 0)) return say('Enter the length of the steps along the path.'); if (at + len > L + .05) return say(`The path is ${fmtLen(L)} long. The steps would end past it.`);
+    const check = () => { const say = m => { $('xMsg').hidden = false; $('xMsg').textContent = m; return false; }, at = readTape('sAt', 'ft') || 0, len = readTape('sLen', 'ft'), n = Math.round(+$('sN').value || 0), rise = readTape('sR', 'ft');
+      if (!(len > 0)) return say('Enter the length of the steps along the path.'); if (at + len > L + .05) return say(`The path is ${fmtFt(L)} long. The steps would end past it.`);
       out = { ...(old || { id: uid(), type: 'steps', src: host.src === 'walk' && x ? 'walk' : 'tape' }), of: { id: host.id, at, len: Math.min(len, L - at), ...($('sD').value === 'up' ? { up: true } : {}) }, pts: F.cut(F.linePts(host), at, at + len) };
       if (n > 0) out.n = n; else delete out.n; if (rise > 0) out.rise = rise; else delete out.rise; if (host.w && !out.w) out.w = host.w; return true; };
     return await modal(`<h3>Steps${no ? ` (${no})` : ''}</h3><p>${host.meet || host.from ? 'The path begins at your land.' : 'Measure from the first end of the path.'}</p>
       <label>How many steps?<input id="sN" type="number" inputmode="numeric" min="0" step="1" value="${old?.n || ''}"></label>
       <label>Walking away from the land, they go<select id="sD"><option value="down">Down</option><option value="up" ${k.up ? 'selected' : ''}>Up</option></select></label>
-      <label>From the start of the path to the first step${lenInputs('sAt', k.at)}</label><label>Length of all the steps along the path${lenInputs('sLen', k.len)}</label><label>Height of one step (optional)${lenInputs('sR', old?.rise)}</label>
+      <label>From the start of the path to the first step${lenInputs('sAt', k.at, 'ft')}</label><label>Length of all the steps along the path${lenInputs('sLen', k.len, 'ft')}</label><label>Height of one step (optional)${lenInputs('sR', old?.rise, 'ft')}</label>
       <div class="warnbox" id="xMsg" hidden></div>`, [{ label: 'Cancel', value: false }, { label: 'Save steps', value: true, cls: 'primary', check }]) ? out : null;
   }
 
@@ -438,9 +464,9 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
     if (again) f.pts.pop();
     if (TYPES[f.type].geom === 'line' && (join || again) && f.pts.length > 2) f.closed = true;
   }
-  function commit(join = false) { stopRec(); const f = draft; if (f.pts && !f.host) tidy(f, join);
+  async function commit(join = false) { stopRec(); const f = draft; if (f.pts && !f.host) tidy(f, join);
     if (f.host) { const h = find(f.host), more = f.pts.slice(1); if (h && more.length) { if (f.end === 'post') h.post = more; else h.pre = more.reverse(); F.settle(s.features, st); persist(); } return select(f.host); }
-    if (WAY(f) && !f.from && !f.closed) F.joinLand(f, st, .5); if (f.type === 'mark' && !F.fitRect(f.pts)) return toast('These corners lie on one line. Undo one and mark it again.', 4000); draft = null; const g = named(f); s.features.push(g); persist(); select(g.id); ask(g); }
+    if (WAY(f) && !f.from && !f.closed) F.joinLand(f, st, .5); if (f.type === 'mark' && !F.fitRect(f.pts)) return toast('These corners lie on one line. Undo one and mark it again.', 4000); draft = null; const g = named(f); s.features.push(g); persist(); select(g.id); if (WAY(g)) { await anyStairs(g); F.settle(s.features, st); persist(); return select(g.id); } ask(g); }
   // An outline marked for a known use becomes that object at once.
   const named = f => { const as = f.as; delete f.as; return f.type === 'mark' && TYPES[as] && F.retype(f, as, st) || f; };
 
@@ -580,14 +606,14 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
     if (f.type === 'mark') return choose(id);
     const spot = focusLL(); mode = 'edit'; sel = id; draft = null;
     const t = typeOf(f), [o] = F.describe({ features: [f], stations: st }), row = (a, b) => `<div><span>${a}</span><b>${b}</b></div>`;
-    let info = '';
+    let info = ''; const lu = inFt(f) ? 'ft' : undefined, fl = lu ? fmtFt : fmtLen;
     if (o.set) info = row(o.set.inside ? 'To boundary' : 'Outside or on boundary', `${fmtLen(o.set.d)} (${esc(o.set.side)})`);
     if (f.src === 'gps') info += row('Placed by GPS', `±${f.acc} m`); else if (f.gaps) info += row('Measured to', F.gapLines(f, st).map(g => `${g.corner ? `${g.corner} to ` : ''}${esc(g.side)}: ${fmtLen(g.d)}`).join('<br>')); else if (f.tie) info += row('Taped from', `${esc(f.tie.a)} and ${esc(f.tie.b)}`);
-    if (o.side) info += row('On side', `${esc(o.side)}, ${fmtLen(f.on.at)} from ${esc(f.on.a)}`) + row('Width', fmtLen(f.on.w)); else if (o.length) info += row(t.geom === 'poly' ? 'Around' : 'Length', fmtLen(o.length));
+    if (o.side) info += row('On side', `${esc(o.side)}, ${fmtLen(f.on.at)} from ${esc(f.on.a)}`) + row('Width', fmtLen(f.on.w)); else if (o.length) info += row(t.geom === 'poly' ? 'Around' : 'Length', fl(o.length));
     if (o.along) info += row('Beside', `${esc(o.along)}, ${{ out: 'outside', in: 'inside', on: 'on the line' }[f.along.where]}`);
-    if (o.meets) info += row('Meets the land', `${esc(o.meets)}, ${fmtLen(f.meet.at)} from ${esc(f.meet.a)}`);
-    if (f.src === 'walk') info += row('Walked with GPS', `±${f.acc} m`);
-    if (f.n) info += row('Steps', `${f.n}${o.drop ? `, ${fmtLen(o.drop)} high in all` : ''}`);
+    if (o.meets) info += row('Meets the land', `${esc(o.meets)}, ${fl(f.meet.at)} from ${esc(f.meet.a)}`);
+    if (f.src === 'walk') info += row('Walked with GPS', accFt(f.acc));
+    if (f.n) info += row('Steps', `${f.n}${o.drop ? `, ${fl(o.drop)} high in all` : ''}`);
     if (f.from) info += row('Starts at', esc(find(f.from)?.name || 'the gate'));
     if (o.area) info += row('Size', `${G.fmtNum(o.area / G.FT ** 2, 0)} sq ft`);
     if (o.grade) info += row('Steepness', `${o.grade.toFixed(1)}%, 1 in ${(100 / o.grade).toFixed(1)}`);
@@ -598,7 +624,7 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
         <input type="range" id="eR" min="0" max="359" step="1" value="${Math.round(f.rot ?? 180)}" aria-label="Turn">
         <label class="inline">Line up with side<select id="eA"><option value="">Choose</option>${st.map((p, i) => `<option value="${i}">${esc(p.id)}–${esc(st[(i + 1) % st.length].id)}</option>`).join('')}</select></label>`
       : t.geom === 'round' ? `<label>${t.size || 'Width of the leaves (spread)'}${lenInputs('eW', F.dims(f).w)}</label>${ROUND_TAPE.includes(f.type) ? `<label>Or tape around it${lenInputs('eC', F.dims(f).w * Math.PI)}</label>` : ''}`
-      : t.w ? `<label>Width of the ${t.name.toLowerCase()}, if measured${lenInputs('eW', f.w)}</label>${f.type === 'steps' && !f.of ? `<div class="tie even"><label>How many steps<input id="eSn" type="number" inputmode="numeric" min="0" value="${f.n || ''}"></label><label>Height of one${lenInputs('eSr', f.rise)}</label></div>` : ''}
+      : t.w ? `<label>Width of the ${t.name.toLowerCase()}, if measured${lenInputs('eW', f.w, lu)}</label>${f.type === 'steps' && !f.of ? `<div class="tie even"><label>How many steps<input id="eSn" type="number" inputmode="numeric" min="0" value="${f.n || ''}"></label><label>Height of one${lenInputs('eSr', f.rise, lu)}</label></div>` : ''}
         ${BENDS.includes(f.type) && !f.along && f.pts.length > 2 ? `<label class="check"><input type="checkbox" id="eSm" ${f.smooth ? 'checked' : ''}> Draw the bends smooth</label>` : ''}
         ${WAY(f) ? '<button class="btn primary wide" id="eSteps">Add steps on this path</button>' : f.of && find(f.of.id) ? '<button class="btn primary wide" id="eSteps">Change place or number</button>' : ''}
         ${f.along ? `<div class="btn-grid"><button class="btn primary span" id="eTr">Change corners, depth or flow</button>${['pre', 'post'].map(k => f[k]?.length ? `<button class="btn" data-less="${k}">Remove the part past ${esc(k === 'pre' ? f.along.a : f.along.b)}</button>` : `<button class="btn" data-on="${k}">It goes on past ${esc(k === 'pre' ? f.along.a : f.along.b)}</button>`).join('')}</div>` : f.type === 'trench' ? '<button class="btn wide" id="eFl">Turn the flow around</button>' : ''}`
@@ -621,7 +647,7 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
       if (f.type !== 'tree') setTimeout(() => { if (mode === 'edit' && sel === f.id) select(f.id); }, 300);      // after a tap on a button has gone through
     };
     const len = (key, fn) => sheet().querySelectorAll(`[data-len="${key}"]`).forEach(i => i.onchange = () => {
-      const v = readTape(key); if (!(v >= 0)) return toast('Enter a number.'); fn(v); persist(); redraw(); facts(f); });
+      const v = readTape(key, lu); if (!(v >= 0)) return toast('Enter a number.'); fn(v); persist(); redraw(); facts(f); });
     if (t.geom === 'rect') {
       const one = (k, v) => { if (!(v > 0)) return; if (o.sides) F.applyTapes(f, { ...f.tapes, [k]: v }, st), F.settle(s.features, st); else f[k ? 'l' : 'w'] = v; };
       len('eW', v => one(0, v)); len('eL', v => one(1, v));
@@ -660,7 +686,7 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
   function facts(f) {          // refresh the figures without rebuilding the inputs being typed in
     const box = sheet().querySelector('.facts'); if (!box) return;
     const [o] = F.describe({ features: [f], stations: st }), row = (a, b) => `<div><span>${a}</span><b>${b}</b></div>`;
-    box.innerHTML = (o.set ? row(o.set.inside ? 'To boundary' : 'Outside or on boundary', `${fmtLen(o.set.d)} (${esc(o.set.side)})`) : '') + (o.side ? row('On side', `${esc(o.side)}, ${fmtLen(f.on.at)} from ${esc(f.on.a)}`) + row('Width', fmtLen(f.on.w)) : o.length ? row('Length', fmtLen(o.length)) : '') +
+    box.innerHTML = (o.set ? row(o.set.inside ? 'To boundary' : 'Outside or on boundary', `${fmtLen(o.set.d)} (${esc(o.set.side)})`) : '') + (o.side ? row('On side', `${esc(o.side)}, ${fmtLen(f.on.at)} from ${esc(f.on.a)}`) + row('Width', fmtLen(f.on.w)) : o.length ? row('Length', (inFt(f) ? fmtFt : fmtLen)(o.length)) : '') +
       (o.area ? row('Size', `${G.fmtNum(o.area / G.FT ** 2, 0)} sq ft`) : '') + (o.grade ? row('Steepness', `${o.grade.toFixed(1)}%, 1 in ${(100 / o.grade).toFixed(1)}`) : '');
   }
 
@@ -684,7 +710,7 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
       map.setView(ringOf()[0], 18, { animate: false }); map.invalidateSize({ animate: false }); menu(); fit(); redraw();
       ({ way: () => addWay(), trench: () => trench(), next: neighbours })[todo]?.();
     },
-    close() { stopRec(); if (trk) { if (trk.fixes.length > 4) { trk.steps.forEach(x => { x.j ??= trk.fixes.length - 1; }); const f = saveWalk(); if (f) flights.forEach(x => s.features.push({ id: uid(), type: 'steps', src: 'walk', of: { id: f.id, at: x.at, len: x.len }, pts: [f.pts[0], f.pts[1]] })); flights = []; F.settle(s.features, st); persist(); } else endWalk(); }
+    close() { stopRec(); if (trk) { if (trk.fixes.length > 4) { trk.steps.forEach(x => { x.j ??= trk.fixes.length - 1; }); const f = saveWalk(); if (f) flights.forEach(x => s.features.push(flight(f, x))); flights = []; F.settle(s.features, st); persist(); } else endWalk(); }
       if (mode === 'place' && draft?.host) { if (draft.pts.length > 1) commit(); }
       else if (mode === 'place' && draft?.pts?.length >= (TYPES[draft.type].geom === 'line' ? 2 : 3) && (draft.type !== 'mark' || F.fitRect(draft.pts))) { tidy(draft, false); s.features.push(named(draft)); persist(); }   // leaving the page keeps the drawing
       draft = null; off?.(); off = null; me?.remove(); me = null; GPS.stopGPS(); mode = 'menu'; },

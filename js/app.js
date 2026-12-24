@@ -14,7 +14,7 @@ import * as A from './adjust.js';
 import { createObjectsUI, drawFeatures } from './objects-ui.js';
 import { iconSVG, typeOf, lookOf } from './symbols.js';
 
-const APP_VERSION = '1.13.0';
+const APP_VERSION = '1.13.1';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let cfg = S.settings();
@@ -115,7 +115,7 @@ GPS.onFix(f => {
   if (stack[stack.length - 1]?.name === 'objects') $('gpsPill').hidden = false;
   if (!f) { $('gpsText').textContent = GPS.gpsError() || 'No GPS'; $('gpsPill').className = 'gps-pill bad'; return; }
   if (!f.simulated) localStorage.setItem('ls.lastpos', JSON.stringify({ lat: f.lat, lon: f.lon, t: f.t }));
-  $('gpsText').textContent = `${f.simulated ? 'SIM ' : ''}±${f.acc < 10 ? f.acc.toFixed(1) : Math.round(f.acc)} m`;
+  $('gpsText').textContent = `${f.simulated ? 'SIM ' : ''}±${stack.at(-1)?.name === 'objects' ? `${Math.max(1, Math.round(f.acc / G.FT))} ft` : `${f.acc < 10 ? f.acc.toFixed(1) : Math.round(f.acc)} m`}`;
   $('gpsPill').className = 'gps-pill ' + (f.acc <= 5 ? 'ok' : f.acc <= cfg.maxAcc ? 'warn' : 'bad');
 });
 
@@ -181,7 +181,7 @@ let objTodo = null;
 function renderObjects(id) {
   const s = S.getSurvey(id); if (!s) return back();
   objectsUI = objectsUI || createObjectsUI({ makeMap, unitSeg, modal: (html, b) => modal(html.includes('data-free') ? html.replace('</h3>', `</h3>${unitSeg()}`) : html, b), confirmBox, toast, esc, save: S.saveSurvey, stationsOf: x => correctedView(x).sc.stations,
-    fmtLen: m => R.fmtTape(m, cfg.tapeUnit), readTape: readLen, lenInputs });
+    fmtLen: m => R.fmtTape(m, cfg.tapeUnit), fmtFt: m => R.fmtTape(m, 'ft'), readTape: readLen, lenInputs });
   const todo = objTodo; objTodo = null; objectsUI.open(s, back, todo);
 }
 

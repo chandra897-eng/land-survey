@@ -155,8 +155,9 @@ map; the PDF uses the same place. Tap a name to change it or to put it back to i
 ### Pathway to the land, with steps
 
 **Around the land → Add pathway.** The easiest way is to **walk it**: stand where the path meets the land, tap **Start walking**, and
-walk to the house or road. Walking it the other way works too. At a staircase tap **Steps start here** and **Steps end here**; the app
-then asks how many steps there are and whether they go down or up. The end near the land is joined to the boundary. You can also mark
+walk to the house or road. Walking it the other way works too. The phone cannot feel stairs, so at the first step tap **Stairs start
+here**, count the steps, and at the last one tap **Stairs end here**. Enter the number and whether you went down or up. If you marked no
+stairs, the app asks once at the end. Lengths of paths and steps are always in feet and inches. The end near the land is joined to the boundary. You can also mark
 the path on the picture and add steps by tape. If the path or trench runs off the main plan, the PDF gets a **Land and access plan**
 that shows all of it.
 
