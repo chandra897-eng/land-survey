@@ -14,7 +14,7 @@ import * as A from './adjust.js';
 import { createObjectsUI, drawFeatures } from './objects-ui.js';
 import { iconSVG, typeOf } from './symbols.js';
 
-const APP_VERSION = '1.9.0';
+const APP_VERSION = '1.10.0';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let cfg = S.settings();
@@ -162,15 +162,25 @@ $('btnTransfer').onclick = () => show('transfer');
 // ---------------- OBJECTS ON THE PLAN ----------------
 let objectsUI = null;
 // Length inputs in the user's tape unit. readLen returns metres.
-const lenInputs = (key, m, u = cfg.tapeUnit) => {
-  const v = m > 0 ? R.toFtIn(m) : null, f = (p, val, ph) => `<span class="unit-in"><input data-len="${key}" data-p="${p}" type="number" inputmode="decimal" step="any" min="0" value="${val}" aria-label="${ph}"><i>${ph}</i></span>`;
-  return `<span class="len-in">${u === 'ft' ? f('a', v ? v.ft : '', 'ft') + f('b', v ? v.inch : '', 'in') : f('a', m > 0 ? +m.toFixed(3) : '', 'm')}</span>`;
+const lenInputs = (key, m, fixed) => {
+  const u = fixed || cfg.tapeUnit, free = !fixed, v = m > 0 ? R.toFtIn(m) : null, f = (p, val, ph) => `<span class="unit-in"><input data-len="${key}" data-p="${p}" type="number" inputmode="decimal" step="any" min="0" value="${val}" aria-label="${ph}"><i>${ph}</i></span>`;
+  return `<span class="len-in"${free ? ' data-free' : ''}>${u === 'ft' ? f('a', v ? v.ft : '', 'ft') + f('b', v ? v.inch : '', 'in') : f('a', m > 0 ? +m.toFixed(3) : '', 'm') + (free ? f('b', '', 'in').replace('class="unit-in"', 'class="unit-in" hidden') : '')}</span>`;
 };
+// Feet + inches or metres, wherever lengths are typed. What was typed already is converted, and nothing has to be entered again.
+const unitSeg = () => `<div class="unit-pick"><div class="seg two-way">${[['ft', 'Feet + inches'], ['m', 'Metres']].map(([k, n]) => `<button type="button" data-unit="${k}" aria-selected="${k === cfg.tapeUnit}">${n}</button>`).join('')}</div><p class="hint" data-unit-eg>${unitEg()}</p></div>`;
+const unitEg = () => cfg.tapeUnit === 'ft' ? 'For 5 feet 6 inches type <b>5</b> ft and <b>6</b> in.' : 'For 5 feet 6 inches tap <b>Feet + inches</b>.';
+function setUnit(u) {
+  if (u === cfg.tapeUnit) return; const all = [...document.querySelectorAll('.len-in[data-free]')].map(h => { const [a, b] = h.querySelectorAll('input'); return { a, b, m: readTape(a, b, cfg.tapeUnit) }; });
+  cfg.tapeUnit = u; S.saveSettings(cfg);
+  all.forEach(({ a, b, m }) => { const v = m > 0 ? R.toFtIn(m) : null, ft = u === 'ft'; a.value = m > 0 ? (ft ? v.ft : +m.toFixed(3)) : ''; b.value = v && ft ? v.inch : ''; a.nextElementSibling.textContent = u; a.setAttribute('aria-label', u); b.parentElement.hidden = !ft; });
+  document.querySelectorAll('[data-unit]').forEach(x => x.setAttribute('aria-selected', x.dataset.unit === u)); document.querySelectorAll('[data-unit-eg]').forEach(x => { x.innerHTML = unitEg(); });
+}
+document.addEventListener('click', e => { const b = e.target.closest?.('[data-unit]'); if (b) { setUnit(b.dataset.unit); document.dispatchEvent(new Event('tapeunit')); } });
 const readLen = (key, u = cfg.tapeUnit) => readTape(document.querySelector(`[data-len="${key}"][data-p="a"]`), document.querySelector(`[data-len="${key}"][data-p="b"]`), u);
 let objTodo = null;
 function renderObjects(id) {
   const s = S.getSurvey(id); if (!s) return back();
-  objectsUI = objectsUI || createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save: S.saveSurvey, stationsOf: x => correctedView(x).sc.stations,
+  objectsUI = objectsUI || createObjectsUI({ makeMap, unitSeg, modal: (html, b) => modal(html.includes('data-free') ? html.replace('</h3>', `</h3>${unitSeg()}`) : html, b), confirmBox, toast, esc, save: S.saveSurvey, stationsOf: x => correctedView(x).sc.stations,
     fmtLen: m => R.fmtTape(m, cfg.tapeUnit), readTape: readLen, lenInputs });
   const todo = objTodo; objTodo = null; objectsUI.open(s, back, todo);
 }

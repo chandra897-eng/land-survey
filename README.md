@@ -110,8 +110,16 @@ marked on the plan. If a line is blocked, tap **Can't measure this**. When lengt
   also be done later under **Slope correction**.
 - **Long lines:** **Guide me along it** leads you from corner to corner with GPS and says where to put a stick for each tape length.
 
-### Distance from a building to the compound wall
-Open a building in **Add to the plan** and tap **Distance to compound wall**. Two sides that meet at a corner fix its exact place.
+### Where a building stands: distances to 2 sides
+After the tape lengths of a building the app asks how far it is from the boundary. Measure straight across from its corners, square to
+the boundary: two corners to the nearest side (a and b to C–D) and one corner to a second side (a to B–C). The two corners also show
+which way the building stands, so it is moved and turned to the exact place. Distances to only one side are not accepted, because the
+building could still slide along that side. The distances are drawn on the plan and listed in the PDF, and they still hold when the
+boundary is corrected later. To change them, tap the building and then **Change distances to the boundary**.
+
+### Feet + inches or metres
+Every window that asks for a length has a switch **Feet + inches / Metres** at the top. For 5 feet 6 inches type 5 in the first box and 6
+in the second. Lengths already typed are converted when you switch.
 
 ### Grass
 

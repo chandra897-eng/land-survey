@@ -40,6 +40,7 @@ export function toCSV(survey, P, terrain) {
       rows.push([i + 1, o.t.name, o.f.name || '', c.lat.toFixed(8), c.lon.toFixed(8), n(u.E), n(u.N), n(o.w ?? (o.wide && o.f.w)), o.t.geom === 'rect' ? n(o.l) : '', n(o.length), n(o.area, 2), o.f.type === 'slope' ? n(o.f.fall) : '', n(o.set?.d), o.set?.side || '', o.side ? `side ${o.side}, ${o.f.on.at.toFixed(3)} from ${o.f.on.a}` : o.along ? `boundary ${o.along} (${o.f.along.where})` : o.f.src === 'walk' ? 'GPS walk' : o.f.of ? 'tape along path' : o.pts ? 'map' : o.f.gaps ? 'tape to boundary' : o.f.tie ? `tape ${o.f.tie.a} ${o.f.tie.da.toFixed(3)} / ${o.f.tie.b} ${o.f.tie.db.toFixed(3)}` : o.f.src || 'map', o.t.geom === 'rect' ? n(o.f.rot ?? 180, 1) : '', o.f.n || '', n(o.f.deep)]); });
   }
   const cut = objs.map((o, i) => [o, i + 1]).filter(([o]) => o.sides); if (cut.length) rows.push([], ['Object_no', 'Object', 'Object_side', 'Length_m', 'Length_ft', 'Length_from'], ...cut.flatMap(([o, n]) => o.sides.map(x => [n, o.name, x.name.replace('–', '-') + (x.diagonal ? ' across' : ''), x.len.toFixed(3), (x.len / FT).toFixed(3), { tape: 'tape', opposite: 'tape on opposite side', marked: 'marked corners', entered: 'as drawn' }[x.how]])));
+  const far = objs.flatMap((o, i) => (o.gaps || []).map(g => [i + 1, o.name, g.corner || 'edge', g.side.replace('–', '-'), g.d.toFixed(3), (g.d / FT).toFixed(3)])); if (far.length) rows.push([], ['Object_no', 'Object', 'From_corner', 'To_boundary_side', 'Distance_m', 'Distance_ft'], ...far);
   return { name: safeName(survey) + '.csv', type: 'text/csv', data: rows.map(r => r.map(csvCell).join(',')).join('\r\n') };
 }
 
@@ -82,6 +83,7 @@ export function toDXF(survey, P, terrain) {
     } else { g(0, 'CIRCLE'); g(8, layer); g(10, c.E.toFixed(4)); g(20, c.N.toFixed(4)); g(30, 0); g(40, (o.w / 2).toFixed(4)); }
     g(0, 'TEXT'); g(8, layer); g(10, c.E.toFixed(3)); g(20, c.N.toFixed(3)); g(30, 0); g(40, (th * 0.6).toFixed(2));
     g(1, `${i + 1} ${o.name}${o.grade ? ` 1 in ${(100 / o.grade).toFixed(0)}` : ''}`.replace(/[\r\n]+/g, ' '));
+    (o.gaps || []).forEach(x => { const a = U(x.from), b = U(x.to); g(0, 'LINE'); g(8, layer); g(10, a.E.toFixed(3)); g(20, a.N.toFixed(3)); g(30, 0); g(11, b.E.toFixed(3)); g(21, b.N.toFixed(3)); g(31, 0); });
     if (o.corners) o.corners.map(U).forEach((u, j) => { g(0, 'TEXT'); g(8, layer); g(10, u.E.toFixed(3)); g(20, u.N.toFixed(3)); g(30, 0); g(40, (th * 0.4).toFixed(2)); g(1, letter(j)); });
   });
   if (terrain?.contours) {

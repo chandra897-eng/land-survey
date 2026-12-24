@@ -36,6 +36,34 @@ export function fromGaps(f, gaps, stations) {
   for (let q = 0; q < 200; q++) { off = 0; for (const w of walls) { const b = near(w), m = w.d + r - b.e; off = Math.max(off, Math.abs(m)); t.x += b.nx * m; t.y += b.ny * m; } if (off < .001) break; }
   return { p: G.offsetLatLon(p0.lat, p0.lon, t.x, t.y), off };
 }
+// Places an object by distances from its corners straight across to sides of the boundary: gaps = [{ c: corner number, a: side, d: metres }].
+// Two corners measured to the same side also give the direction it stands in. Returns { set: changed fields, off: largest misfit (m), turn: degrees }.
+export function placeByCorners(f, gaps, stations) {
+  const bare = { ...f, gaps: null, tie: null }, pl = G.localPlane(stations), xy = p => pl.project(p.lat, p.lon), Q = cornersOf(bare, stations).map(xy), ring = G.outline(stations), R0 = ring.map(xy), n = R0.length, inw = G.shoelace(R0) > 0 ? 1 : -1;
+  const m = { x: Q.reduce((a, p) => a + p.x, 0) / Q.length, y: Q.reduce((a, p) => a + p.y, 0) / Q.length };
+  const walls = gaps.map(g => { const k = stations.findIndex(s => s.id === g.a), segs = []; for (let i = 0; i < n; i++) if (ring[i].side === k) segs.push([R0[i], R0[(i + 1) % n]]); return { d: g.d, segs, q: Q[g.c] }; }).filter(w => w.segs.length && w.q); if (!walls.length) return null;
+  const at = (p, v) => { const c = Math.cos(v[2]), s = Math.sin(v[2]), x = p.x - m.x, y = p.y - m.y; return { x: m.x + c * x - s * y + v[0], y: m.y + s * x + c * y + v[1] }; };
+  const dist = (p, segs) => { let best = null; for (const [a, b] of segs) { const dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1e-9, u = ((p.x - a.x) * dx + (p.y - a.y) * dy) / L, d = ((p.x - a.x) * -dy + (p.y - a.y) * dx) / L * inw, o = segs.length === 1 ? 0 : Math.max(0, -u, u - L), e = Math.hypot(d, o) * (d < 0 ? -1 : 1); if (best == null || Math.abs(e) < Math.abs(best)) best = e; } return best; };
+  const res = v => [...walls.map(w => dist(at(w.q, v), w.segs) - w.d), v[0] * 1e-4, v[1] * 1e-4, v[2] * (walls.length < 3 ? 10 : 1e-3)], sum = r => r.reduce((a, e) => a + e * e, 0);
+  let v = [0, 0, 0], r = res(v), c = sum(r), lam = 1e-9;
+  for (let it = 0; it < 120; it++) {
+    const J = [0, 1, 2].map(k => { const w = [...v]; w[k] += 1e-6; return res(w).map((e, i) => (e - r[i]) / 1e-6); }), A = J.map((a, i) => [...J.map((b, j) => a.reduce((t, e, k) => t + e * b[k], 0) * (i === j ? 1 + lam : 1)), -a.reduce((t, e, k) => t + e * r[k], 0)]);
+    for (let i = 0; i < 3; i++) for (let k = 0; k < 3; k++) if (k !== i) { const q = A[k][i] / A[i][i]; for (let j = i; j < 4; j++) A[k][j] -= q * A[i][j]; }
+    const z = A.map((a, i) => a[3] / a[i]), cut = Math.min(1, .3 / (Math.abs(z[2]) || 1e-9)), w = v.map((e, i) => e + z[i] * cut), r2 = res(w), c2 = sum(r2);
+    if (c2 <= c) { const done = c - c2 < 1e-14 && cut === 1; v = w; r = r2; c = c2; lam = Math.max(1e-10, lam / 5); if (done) break; } else { lam = Math.max(lam, 1e-9) * 8; if (lam > 1e8) break; }
+  }
+  const off = Math.max(...r.slice(0, walls.length).map(Math.abs)), turn = v[2] * 180 / Math.PI, ll = p => { const q = G.offsetLatLon(pl.lat0, pl.lon0, p.x, p.y); return { lat: q.lat, lon: q.lon }; }, was = xy(centre(bare, stations)), now = at(was, v);
+  if (typeOf(f).geom === 'poly') return { off, turn, set: { pts: Q.map(p => ll(at(p, v))) }, moved: Math.hypot(v[0], v[1]) };
+  const rot = +G.norm360((f.rot ?? 180) - turn).toFixed(3), p = anchorFromCentre({ ...f, rot }, ll(now)); return { off, turn, set: { rot, lat: p.lat, lon: p.lon }, moved: Math.hypot(now.x - was.x, now.y - was.y) };
+}
+// The measured distances as lines on the plan: from the object to the foot of the measurement on the boundary
+export function gapLines(f, stations, gaps = f.gaps) {
+  if (!gaps) return []; const pl = G.localPlane(stations), xy = p => pl.project(p.lat, p.lon), ring = G.outline(stations), n = ring.length, r = typeOf(f).geom === 'round' ? dims(f).w / 2 : 0, c = r ? [centre(f, stations)] : cornersOf(f, stations);
+  return gaps.map(g => { const k = stations.findIndex(s => s.id === g.a); if (k < 0) return null; const segs = []; for (let i = 0; i < n; i++) if (ring[i].side === k) segs.push([xy(ring[i]), xy(ring[(i + 1) % n])]);
+    let best = null; (g.c != null ? [g.c] : c.map((_, i) => i)).forEach(i => { if (!c[i]) return; const p = xy(c[i]); for (const [a, b] of segs) { const dx = b.x - a.x, dy = b.y - a.y, LL = dx * dx + dy * dy || 1e-9; let u = ((p.x - a.x) * dx + (p.y - a.y) * dy) / LL; if (segs.length > 1) u = Math.max(0, Math.min(1, u)); const q = { x: a.x + u * dx, y: a.y + u * dy }, d = Math.hypot(q.x - p.x, q.y - p.y); if (!best || d < best.d) best = { i, p, q, d }; } });
+    if (!best) return null; const t = r / (best.d || 1), from = { x: best.p.x + (best.q.x - best.p.x) * t, y: best.p.y + (best.q.y - best.p.y) * t }, ll = q => G.offsetLatLon(pl.lat0, pl.lon0, q.x, q.y);
+    return { d: g.d, a: g.a, side: `${g.a}–${stations[(k + 1) % stations.length].id}`, corner: r ? '' : letter(best.i), from: ll(from), to: ll(best.q) }; }).filter(Boolean);
+}
 // Buildings and other solid things that a tape cannot pass through, as rings in the given plane.
 export function obstacles(features, stations, pl) {
   return (features || []).filter(f => TYPES[f.type] && (f.type === 'mark' ? f.pts?.length > 2 : solid(f))).map(f => (f.type === 'mark' ? f.pts : outline(f, stations)).map(p => pl.project(p.lat, p.lon)));
@@ -103,6 +131,7 @@ export const middle = pts => ({ lat: (pts[0].lat + pts[1].lat) / 2, lon: (pts[0]
 // Gates follow the boundary when it is corrected, and a road that starts at a gate follows the gate.
 export function settle(features, stations) {
   (features || []).forEach(f => { if (f.type === 'gate' && f.on) { const p = gatePts(f.on, stations); if (p) f.pts = p; } });
+  (features || []).forEach(f => { if (f.gaps?.[0]?.c == null || !TYPES[f.type]) return; const r = placeByCorners(f, f.gaps, stations); if (r && r.off < .1) Object.assign(f, r.set); });
   (features || []).forEach(f => { if (!f.along) return; const p = alongPts(f.along, f.w || typeOf(f).w, stations); if (!p) { delete f.along; return; }        // its corner was deleted: it stays where it was
     f.pts = [...(f.pre?.length ? spline([...f.pre, p[0]]).slice(0, -1) : []), ...p, ...(f.post?.length ? spline([p.at(-1), ...f.post]).slice(1) : [])]; if (f.flow === -1) f.pts.reverse(); });
   (features || []).forEach(f => { if (f.meet && f.pts?.length) { const p = gatePts({ ...f.meet, w: 0 }, stations); if (p) f.pts[0] = p[0]; else delete f.meet; } });
@@ -112,7 +141,7 @@ export function settle(features, stations) {
 
 // Reference point of an object. Taped objects follow their corners when the boundary is corrected later.
 export function anchor(f, stations) {
-  if (f.gaps) { const g = fromGaps(f, f.gaps, stations); if (g && g.off < .05) return g.p; }
+  if (f.gaps && f.gaps[0]?.c == null) { const g = fromGaps(f, f.gaps, stations); if (g && g.off < .05) return g.p; }
   if (f.tie) {
     const a = stations.find(s => s.id === f.tie.a), b = stations.find(s => s.id === f.tie.b);
     const p = a && b && fromTies(a, b, f.tie.da, f.tie.db, f.tie.side);
@@ -218,7 +247,8 @@ export function setback(f, stations) {
     pts.forEach(p => { const d = seg(p, a, b); if (d < best.d) best = { d, side: name }; });
     if (pts.length > 1) pts.forEach((p, k) => { const d = seg(a, p, pts[(k + 1) % pts.length]); if (d < best.d) best = { d, side: name }; });
   }
-  return { ...best, inside: pts.every(p => inside(p, xy)) };
+  const all = pts.every(p => inside(p, xy)), r = typeOf(f).geom === 'round' && ['rtank', 'well', 'gazebo'].includes(f.type) ? dims(f).w / 2 : 0;      // a tank is measured from its wall, a tree from its trunk
+  return { ...best, d: all ? Math.max(0, best.d - r) : best.d, inside: all && best.d >= r };
 }
 
 export function polyArea(pts) { const pl = G.localPlane(pts); return Math.abs(G.shoelace(pts.map(p => pl.project(p.lat, p.lon)))); }
@@ -302,6 +332,7 @@ export function describe(survey) {
       if (t.geom === 'rect') { o.ring = footprint(f, survey.stations); o.area = f.shape ? polyArea(o.ring) : o.w * o.l; }
       o.set = setback(f, survey.stations);
     }
+    if (f.gaps && f.type !== 'mark') o.gaps = gapLines(f, survey.stations);
     if (hasCorners(f)) { o.corners = cornersOf(f, survey.stations); o.sides = sidesOf(f, survey.stations); if (o.t.geom === 'poly') o.length = o.sides.reduce((a, x) => a + (x.diagonal ? 0 : x.len), 0); }
     return o;
   });

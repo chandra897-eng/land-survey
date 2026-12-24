@@ -24,6 +24,8 @@ export function drawFeatures(map, group, survey, { selected, fmt, draggable = fa
     if (size < (sel ? 60 : 130)) return; const put = (p, d, html) => { const b = G.quickBearing(m, p) * Math.PI / 180; L.marker([p.lat, p.lon], { interactive: false, zIndexOffset: 850, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="abc" style="left:${(Math.sin(b) * d).toFixed(1)}px;top:${(-Math.cos(b) * d).toFixed(1)}px">${html}</div>` }) }).addTo(group); };
     if (n < 27) c.forEach((p, i) => put(p, 13, `<b>${F.letter(i)}</b>`));
     if (sel && fmt) F.sidesOf(f, survey.stations).forEach((s, i) => { if (s.diagonal) return; const p = c[i], q = c[(i + 1) % n]; if (s.len / mpp > 58) put(F.middle([p, q]), 15, `<i class="${s.how === 'tape' ? 'taped' : ''}">${fmt(s.len)}</i>`); }); };
+  const reach = (f, sel) => { if (!f.gaps || !(sel || z >= 20)) return; F.gapLines(f, survey.stations).forEach(g => { L.polyline([[g.from.lat, g.from.lon], [g.to.lat, g.to.lon]], { color: '#ff5cf4', weight: 2.5, dashArray: '6 4', interactive: false }).addTo(group);
+    if (sel && fmt) { const m = F.middle([g.from, g.to]); L.marker([m.lat, m.lon], { interactive: false, zIndexOffset: 840, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="abc"><i class="reach">${fmt(g.d)}</i></div>` }) }).addTo(group); } }); };
   const tag = (p, f, dy) => { if (z >= 18) L.marker([p.lat, p.lon], { interactive: false, zIndexOffset: 300, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="obj-tag" style="top:${dy}px">${esc0(lettering(f))}</div>` }) }).addTo(group); };
   if (z >= 17) nextTo(survey).forEach(g => {                                    // names of the neighbours, just outside the land
     const l = sideLine(g.sides, survey.stations), half = F.lineLength(l) / 2, m = F.cut(l, half, half + .01)[0], c = survey.stations.reduce((a, p) => ({ lat: a.lat + p.lat / survey.stations.length, lon: a.lon + p.lon / survey.stations.length }), { lat: 0, lon: 0 });
@@ -31,7 +33,7 @@ export function drawFeatures(map, group, survey, { selected, fmt, draggable = fa
     L.marker([p.lat, p.lon], { interactive: false, zIndexOffset: 250, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="next-tag" style="transform:translate(${(-50 + Math.sin(b) * 48).toFixed(0)}%,${(-50 - Math.cos(b) * 40).toFixed(0)}%)">${esc0(nextName(g.e))}${g.e.no ? `<small>${esc0(nextNo(g.e))}</small>` : ''}</div>` }) }).addTo(group); });
   [...(survey.features || [])].sort((a, b) => (LAYER[a.type] || 0) - (LAYER[b.type] || 0)).forEach(f => {
     const t = TYPES[f.type]; if (!t) return;
-    const sel = f.id === selected, pick = onPick ? () => onPick(f.id) : null;
+    const sel = f.id === selected, pick = onPick ? () => onPick(f.id) : null; reach(f, sel);
     if (t.geom === 'line' || t.geom === 'poly') {
       const ll = (t.geom === 'line' ? F.linePts(f) : f.pts).map(p => [p.lat, p.lon]);
       const base = { interactive: !!pick, bubblingMouseEvents: false };
@@ -84,7 +86,7 @@ export function drawFeatures(map, group, survey, { selected, fmt, draggable = fa
   return marks;
 }
 
-export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, stationsOf, fmtLen, unit, readTape, lenInputs }) {
+export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, esc, save, stationsOf, fmtLen, unit, readTape, lenInputs }) {
   let map, group, base, me, live = null, s, st, mode, cat = 'build', sel = null, draft = null, onDone, off = null, rec = null, recent = [], ghostZoom;
   const sheet = () => $('objSheet');
   const ringOf = () => G.outline(st).map(p => [p.lat, p.lon]);
@@ -129,7 +131,7 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     st.forEach(p => L.marker([p.lat, p.lon], { interactive: false, icon: L.divIcon({ className: '', html: `<div class="stn-label">${esc(p.id)}</div>`, iconSize: null, iconAnchor: [9, 10] }) }).addTo(base));
     warn(); drawFeatures(map, group, { ...s, stations: st }, { selected: sel, fmt: fmtLen, draggable: mode !== 'place', onPick: mode === 'place' ? null : id => select(id),
       onMove: (id, c) => { const f = find(id), a = F.anchorFromCentre(f, c); delete f.tie; delete f.gaps; f.lat = a.lat; f.lon = a.lon; delete f.acc; f.src = 'map'; persist(); select(id); },
-      onVertex: (id, i, p) => { const f = find(id); if (f.type === 'gate' && f.on) { const o = F.onBoundary(p, st), L = F.sideLength(o.a, st); f.on = { a: o.a, w: f.on.w, at: Math.max(0, Math.min(L - f.on.w, o.at - (i ? f.on.w : 0))) }; } else { if (!i) { delete f.from; delete f.meet; } f.pts[i] = p; if (f.tapes) F.applyTapes(f, f.tapes, st); if (!i && WAY(f)) F.joinLand(f, st, Math.max(.5, 14 * metresPerPx(p.lat, map.getZoom()))); } F.settle(s.features, st); persist(); select(id); } });
+      onVertex: (id, i, p) => { const f = find(id); if (f.type === 'gate' && f.on) { const o = F.onBoundary(p, st), L = F.sideLength(o.a, st); f.on = { a: o.a, w: f.on.w, at: Math.max(0, Math.min(L - f.on.w, o.at - (i ? f.on.w : 0))) }; } else { if (!i) { delete f.from; delete f.meet; } delete f.gaps; f.pts[i] = p; if (f.tapes) F.applyTapes(f, f.tapes, st); if (!i && WAY(f)) F.joinLand(f, st, Math.max(.5, 14 * metresPerPx(p.lat, map.getZoom()))); } F.settle(s.features, st); persist(); select(id); } });
     if (draft?.pts?.length) {
       const c = TYPES[draft.type].color;
       const dl = F.linePts(draft).map(p => [p.lat, p.lon]);
@@ -205,7 +207,7 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     const field = k => `<label class="side-in" data-side="${k}"><span><b>${F.tapeName(k, n)}</b>${k === '0' && rect ? ' front' : ''}</span>${lenInputs('m' + k, t[k])}</label>`;
     let fit = null, tapes = {}, asked = '';
     const read = () => { const o = {}; [...sides, ...cross].forEach(k => { const v = readTape('m' + k); if (v > 0) o[k] = v; }); return o; };
-    const say = m => { $('mMsg').hidden = !m; $('mMsg').textContent = m || ''; return false; };
+    const say = m => { $('mMsg').hidden = !m; $('mMsg').textContent = m || ''; if (m) $('mMsg').scrollIntoView({ block: 'nearest' }); return false; };
     const check = () => {
       tapes = read(); if (!Object.keys(tapes).length) { if (Object.keys(t).length) { fit = 'clear'; return true; } return say('Enter at least one length.'); }
       fit = F.fitTapes(f, tapes, st); const worst = fit.off[0], key = JSON.stringify(tapes);
@@ -227,7 +229,8 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     document.querySelectorAll('[data-side]').forEach(l => l.querySelectorAll('input').forEach(i => { const show = () => { let g = f; try { const o = read(), r = Object.keys(o).length && F.fitTapes(f, o, st); if (r && Math.abs(r.off[0].by) < .1 && !r.crossed) g = { ...f, ...r.set }; } catch {} $('mPic').innerHTML = outlineSketch(g, l.dataset.side); }; i.onfocus = show; i.oninput = () => { say(''); show(); }; }));
     if (!await p) return false;
     if (fit === 'clear') delete f.tapes; else F.applyTapes(f, tapes, st, fit);
-    persist(); select(f.id); toast(fit === 'clear' ? 'Tape lengths removed' : 'Drawn to the tape lengths'); return true;
+    F.settle(s.features, st);
+    persist(); select(f.id); if (!fresh) toast(fit === 'clear' ? 'Tape lengths removed' : 'Drawn to the tape lengths'); return true;
   }
 
   // ---- Gates: on a side, at a taped distance from its first corner ----
@@ -410,7 +413,7 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
   }
   function commit(join = false) { stopRec(); const f = draft; if (f.pts && !f.host) tidy(f, join);
     if (f.host) { const h = find(f.host), more = f.pts.slice(1); if (h && more.length) { if (f.end === 'post') h.post = more; else h.pre = more.reverse(); F.settle(s.features, st); persist(); } return select(f.host); }
-    if (WAY(f) && !f.from && !f.closed) F.joinLand(f, st, .5); if (f.type === 'mark' && !F.fitRect(f.pts)) return toast('These corners lie on one line. Undo one and mark it again.', 4000); draft = null; const g = named(f); s.features.push(g); persist(); select(g.id); if (F.hasCorners(g)) measure(g, true); }
+    if (WAY(f) && !f.from && !f.closed) F.joinLand(f, st, .5); if (f.type === 'mark' && !F.fitRect(f.pts)) return toast('These corners lie on one line. Undo one and mark it again.', 4000); draft = null; const g = named(f); s.features.push(g); persist(); select(g.id); ask(g); }
   // An outline marked for a known use becomes that object at once.
   const named = f => { const as = f.as; delete f.as; return f.type === 'mark' && TYPES[as] && F.retype(f, as, st) || f; };
 
@@ -466,32 +469,60 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     return await p ? out : null;
   }
 
-  // ---- Distance from the building to one or two sides of the boundary or compound wall ----
-  async function gapDialog(f) {
-    const ways = st.map((p, i) => ({ id: p.id, name: `${p.id}–${st[(i + 1) % st.length].id}` })), pl = G.localPlane(st), g0 = f.gaps;
-    const c = F.centre(f, st), C = pl.project(c.lat, c.lon), xy = st.map(p => pl.project(p.lat, p.lon));
-    const far = i => { const a = xy[i], b = xy[(i + 1) % xy.length], dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((C.x - a.x) * dx + (C.y - a.y) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(C.x - a.x - t * dx, C.y - a.y - t * dy); };
-    const az = i => Math.atan2(xy[(i + 1) % xy.length].y - xy[i].y, xy[(i + 1) % xy.length].x - xy[i].x), order = ways.map((_, i) => i).sort((a, b) => far(a) - far(b)), one = order[0], two = order.find(i => Math.abs(Math.sin(az(i) - az(one))) > .5) ?? -1;
-    const opt = (v, none) => (none ? '<option value="">None</option>' : '') + ways.map(w => `<option value="${esc(w.id)}" ${w.id === v ? 'selected' : ''}>${esc(w.name)}</option>`).join('');
-    let out = null;
-    const check = () => {
-      const say = m => { $('xMsg').hidden = false; $('xMsg').textContent = m; return false; }, gaps = [];
-      for (const [side, key] of [['gA', 'xGa'], ['gB', 'xGb']]) { const a = $(side).value, d = readTape(key); if (!a || !(d > 0)) continue; gaps.push({ a, d }); }
-      if (!gaps.length) return say('Enter at least one distance.');
-      if (gaps.length === 2 && gaps[0].a === gaps[1].a) return say('Pick two different sides.');
-      const r = F.fromGaps(f, gaps, st);
-      if (!r || r.off > .05) return say('These two distances do not fit together. Pick two sides that meet at a corner, and check the size and direction of the building.');
-      if (!F.isInside(F.centre({ ...f, tie: null, gaps: null, lat: r.p.lat, lon: r.p.lon }, st), st)) return say('This would put the building outside the boundary. Check the side and the distance.');
-      out = { gaps, lat: r.p.lat, lon: r.p.lon, src: 'tape' }; return true;
-    };
-    const p = modal(`<h3>Distance to the compound wall</h3>
-      <p>Measure from the building's <b>nearest wall</b> straight across to the boundary, square to it. Two sides that meet at a corner fix the exact place. One side also helps.</p>
-      <div class="tie"><label>Side<select id="gA">${opt(g0?.[0]?.a ?? ways[one].id)}</select></label><label>Distance${lenInputs('xGa', g0?.[0]?.d)}</label></div>
-      <div class="tie"><label>Second side<select id="gB">${opt(g0 ? g0[1]?.a : ways[two]?.id, true)}</select></label><label>Distance${lenInputs('xGb', g0?.[1]?.d)}</label></div>
-      <p class="hint">The distance is to the surveyed line. If that line is the outer face of the compound wall and you measured from its inner face, add the thickness of the wall.</p>
-      <div class="warnbox" id="xMsg" hidden></div>`, [{ label: 'Cancel', value: false }, { label: 'Place it', value: true, cls: 'primary', check }]);
-    return await p ? out : null;
+  // ---- Where does it stand? Distances from its corners to at least two sides of the boundary ----
+  function gapSketch(f, lines, hot) {
+    const round = typeOf(f).geom === 'round', c = round ? Array.from({ length: 24 }, (_, i) => { const m = F.centre(f, st), r = F.dims(f).w / 2; return G.offsetLatLon(m.lat, m.lon, r * Math.cos(i * .2618), r * Math.sin(i * .2618)); }) : F.cornersOf(f, st), pl = G.localPlane(st), xy = p => { const u = pl.project(p.lat, p.lon); return [u.x, -u.y]; };
+    const Q = c.map(xy), E = lines.map(l => [xy(l.from), xy(l.to)]), all = [...Q, ...E.flat()], xs = all.map(p => p[0]), ys = all.map(p => p[1]), W = 300, H = 200, m = 34, k = Math.min((W - 2 * m) / Math.max(2, Math.max(...xs) - Math.min(...xs)), (H - 2 * m) / Math.max(2, Math.max(...ys) - Math.min(...ys))), cx = (Math.max(...xs) + Math.min(...xs)) / 2, cy = (Math.max(...ys) + Math.min(...ys)) / 2;
+    const at = ([x, y]) => [W / 2 + (x - cx) * k, H / 2 + (y - cy) * k], P = a => a.map(p => at(p).map(v => v.toFixed(1)).join(' ')).join('L'), mid = Q.reduce((a, p) => [a[0] + p[0] / Q.length, a[1] + p[1] / Q.length], [0, 0]), M = at(mid), seen = new Set();
+    const text = (x, y, t, col, size) => `<text x="${Math.max(12, Math.min(W - 12, x)).toFixed(1)}" y="${Math.max(9, Math.min(H - 9, y)).toFixed(1)}" font-size="${size}" font-weight="700" text-anchor="middle" dominant-baseline="central" fill="${col}" stroke="#f4f7f6" stroke-width="3" paint-order="stroke">${esc(t)}</text>`;
+    return `<svg class="plot-sketch gap-sketch" viewBox="0 0 ${W} ${H}" role="img" aria-label="The building and the sides of the boundary, with the distances to measure"><path d="M${P(G.outline(st).map(xy))}Z" fill="#e4f1e9" stroke="#c2413b" stroke-width="3" stroke-linejoin="round"/><path d="M${P(Q)}Z" fill="#cfdbe8" stroke="#1f4e79" stroke-width="2"/>
+      ${E.map(([a, b], i) => { const p = at(a), q = at(b), L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1, x = (q[0] - p[0]) / L, y = (q[1] - p[1]) / L, h = [q[0] - x * 8, q[1] - y * 8]; return `<g stroke="${i === hot ? '#f08a00' : '#c21fb8'}" fill="none" stroke-width="${i === hot ? 4 : 2.4}"><path d="M${p.map(v => v.toFixed(1)).join(' ')}L${q.map(v => v.toFixed(1)).join(' ')}M${(h[0] - y * 5).toFixed(1)} ${(h[1] + x * 5).toFixed(1)}L${q.map(v => v.toFixed(1)).join(' ')}L${(h[0] + y * 5).toFixed(1)} ${(h[1] - x * 5).toFixed(1)}"/></g>`; }).join('')}
+      ${lines.map((l, i) => { if (seen.has(l.side)) return ''; seen.add(l.side); const p = at(E[i][0]), q = at(E[i][1]), L = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1; return text(q[0] + (q[0] - p[0]) / L * 17, q[1] + (q[1] - p[1]) / L * 17, l.side, '#c2413b', 13); }).join('')}
+      ${round || Q.length > 26 ? '' : Q.map((p, i) => { const [x, y] = at(p), dx = M[0] - x, dy = M[1] - y, L = Math.hypot(dx, dy) || 1; return text(x + dx / L * Math.min(11, L * .5), y + dy / L * Math.min(11, L * .5), F.letter(i), '#1f4e79', 13).replace(/#f4f7f6/, '#cfdbe8'); }).join('')}</svg>`;
   }
+  async function gapDialog(f, fresh) {
+    const round = typeOf(f).geom === 'round', name = f.name || typeOf(f).name, ways = st.map((p, i) => ({ id: p.id, name: `${p.id}–${st[(i + 1) % st.length].id}` })), pl = G.localPlane(st), xy = st.map(p => pl.project(p.lat, p.lon)), g0 = f.gaps || [];
+    const pts = round ? [F.centre(f, st)] : F.cornersOf(f, st), Q = pts.map(p => pl.project(p.lat, p.lon)), C = { x: Q.reduce((a, p) => a + p.x, 0) / Q.length, y: Q.reduce((a, p) => a + p.y, 0) / Q.length };
+    const far = (i, P = C) => { const a = xy[i], b = xy[(i + 1) % xy.length], dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((P.x - a.x) * dx + (P.y - a.y) * dy) / (dx * dx + dy * dy || 1))); return Math.hypot(P.x - a.x - t * dx, P.y - a.y - t * dy); }, idx = id => ways.findIndex(w => w.id === id);
+    // How far past the end of a side the spot straight across lies: there the tape cannot be held square to it (bent sides follow their curve)
+    const past = (i, P) => { const a = xy[i], b = xy[(i + 1) % xy.length], dx = b.x - a.x, dy = b.y - a.y, L = Math.hypot(dx, dy) || 1, u = ((P.x - a.x) * dx + (P.y - a.y) * dy) / L; return G.outline(st).filter(p => p.side === i).length > 1 ? 0 : Math.max(0, -u, u - L); }, open = i => Q.some(p => past(i, p) < .3) ? 0 : 1;
+    const az = i => Math.atan2(xy[(i + 1) % xy.length].y - xy[i].y, xy[(i + 1) % xy.length].x - xy[i].x), order = ways.map((_, i) => i).sort((a, b) => open(a) - open(b) || far(a) - far(b)), used = [...new Set(g0.map(g => g.a))].filter(a => idx(a) >= 0), one = used[0] != null ? idx(used[0]) : order[0], two = used[1] != null ? idx(used[1]) : order.find(i => i !== one && Math.abs(Math.sin(az(i) - az(one))) > .5) ?? order.find(i => i !== one);
+    // The corner closest to a side, and the next one along it
+    const pair = i => { const u = az(i), run = p => p.x * Math.cos(u) + p.y * Math.sin(u), o = Q.map((p, k) => k).sort((a, b) => far(i, Q[a]) - far(i, Q[b])), span = Math.max(...Q.map(run)) - Math.min(...Q.map(run)); return [o[0], o.find(k => Math.abs(run(Q[k]) - run(Q[o[0]])) > span * .4) ?? o[1]].sort((a, b) => a - b); };
+    const nearest = i => Q.map((p, k) => k).sort((a, b) => far(i, Q[a]) - far(i, Q[b]))[0];
+    const opt = v => ways.map((w, i) => `<option value="${esc(w.id)}" ${i === v ? 'selected' : ''}>${esc(w.name)}</option>`).join(''), cor = v => pts.map((_, i) => `<option value="${i}" ${i === v ? 'selected' : ''}>${F.letter(i)}</option>`).join('');
+    const of = (i, k) => g0.filter(g => idx(g.a) === i)[k], p1 = pair(one), p2 = [nearest(two), ...pair(two)].filter((c, i, q) => q.indexOf(c) === i), rows = [{ k: 'G1', s: 'gA', g: of(one, 0), c: p1[0] }, ...(round ? [] : [{ k: 'G2', s: 'gA', g: of(one, 1), c: p1[1] }]), { k: 'G3', s: 'gB', g: of(two, 0), c: p2[0] }, ...(!round && of(two, 1) ? [{ k: 'G4', s: 'gB', g: of(two, 1), c: p2[1] }] : [])];
+    const row = r => `<div class="side-in gap-in" data-row="${r.k}">${round ? '<span><b>Its wall</b></span>' : `<select data-c="${r.k}" aria-label="Corner">${cor(r.g?.c ?? r.c)}</select>`}${lenInputs(r.k, r.g?.d)}</div>`;
+    let out = null, asked = ''; const say = m => { $('xMsg').hidden = !m; $('xMsg').textContent = m || ''; if (m) $('xMsg').scrollIntoView({ block: 'nearest' }); return false; };
+    const read = () => rows.map(r => ({ ...(round ? {} : { c: +document.querySelector(`[data-c="${r.k}"]`).value }), a: $(r.s).value, d: readTape(r.k), k: r.k }));
+    const solve = gaps => { if (!round) return F.placeByCorners(f, gaps, st); const r = F.fromGaps(f, gaps, st); return r && { off: r.off, set: { lat: r.p.lat, lon: r.p.lon }, moved: G.quickDist(r.p, F.centre(f, st)) }; };
+    const show = hot => { const all = read(), gaps = all.filter(g => g.d > 0).map(({ k, ...g }) => g); let g = f; if (gaps.length) try { const r = solve(gaps); if (r && r.off < .1) g = { ...f, gaps: null, tie: null, ...r.set }; } catch {}
+      const lines = all.map(({ k, ...x }) => F.gapLines(g, st, [x])[0]).filter(Boolean); $('xPic').innerHTML = gapSketch(g, lines, hot); };
+    const check = () => {
+      const all = read(); if (all.some(g => Number.isNaN(g.d))) return say('Enter numbers only.'); const gaps = all.filter(g => g.d > 0).map(({ k, ...g }) => g), sides = new Set(gaps.map(g => g.a));
+      if ($('gA').value === $('gB').value) return say('Pick two different sides of the boundary.');
+      if (!gaps.length) return say('Enter the distances first.');
+      if (sides.size < 2) return say(`One side is not enough: it could still slide along that side. Measure to side ${ways[idx([$('gA').value, $('gB').value].find(a => !sides.has(a)))].name} too.`);
+      if (new Set(gaps.map(g => g.a + g.c)).size < gaps.length) return say('The same corner is measured twice to one side. Pick two different corners.');
+      const u = [...sides].map(idx); if (u.length === 2 && Math.abs(Math.sin(az(u[0]) - az(u[1]))) < .17) return say('These two sides run in the same direction, so the place along them stays open. Pick a side that meets the first one at a corner.');
+      const r = solve(gaps); if (!r || r.off > .05) return say(round ? 'These two distances do not fit together. Check both, and the size.' : 'These distances do not fit this building. The two corners cannot differ more than the wall between them is long. Check the letters, the lengths, and feet and inches.');
+      const g = { ...f, tie: null, gaps: null, ...r.set }, key = JSON.stringify(gaps); if (!F.isInside(F.centre ? (round || f.pts ? (f.pts ? g.pts[0] : F.centre(g, st)) : F.centre(g, st)) : f, st)) return say('This would put it outside the boundary. Check the sides and the distances.');
+      if (asked !== key) { asked = key; const w = [], C2 = (round ? [F.centre(g, st)] : F.cornersOf(g, st)).map(p => pl.project(p.lat, p.lon)), out2 = gaps.find(x => past(idx(x.a), C2[x.c ?? 0]) > .5); if (out2) w.push(`Straight across from ${round ? 'it' : `corner ${F.letter(out2.c)}`} is past the end of side ${ways[idx(out2.a)].name}, so it is hard to measure there. Better pick another side.`); if (r.moved > 12) w.push(`This moves it ${fmtLen(r.moved)} from where you marked it.`); if (Math.abs(r.turn || 0) > 25) w.push(`This turns it by ${Math.round(Math.abs(r.turn))}°.`); if (w.length) return say(`${w.join(' ')} Check the letters and sides. If it is right, tap Place it again.`); }
+      out = { gaps, src: 'tape', ...r.set }; return true;
+    };
+    const p = modal(`<h3>${esc(name)}: distance to the boundary</h3><p>Measure straight across to <b>at least 2 sides</b>, square to the boundary.${round ? '' : ' Two corners to the first side also show which way it stands.'}</p><div id="xPic"></div>
+      <label class="side-of">To side<select id="gA">${opt(one)}</select></label>${round ? '' : '<div class="lbl">From corner</div>'}<div class="side-list">${rows.filter(r => r.s === 'gA').map(row).join('')}</div>
+      <label class="side-of">To second side<select id="gB">${opt(two)}</select></label>${round ? '' : '<div class="lbl">From corner</div>'}<div class="side-list">${rows.filter(r => r.s === 'gB').map(row).join('')}</div>
+      <p class="hint">The distance is to the surveyed line. If you measure from the inner face of a compound wall and the line is on its outer face, add the thickness of the wall.</p>
+      <div class="warnbox" id="xMsg" hidden></div>`, [{ label: fresh ? 'Later' : 'Cancel', value: false }, { label: 'Place it', value: true, cls: 'primary', check }]);
+    show(); rows.forEach((r, i) => document.querySelectorAll(`[data-row="${r.k}"] input, [data-row="${r.k}"] select`).forEach(x => { x.onfocus = () => show(i); x.oninput = () => { say(''); show(i); }; }));
+    [['gA', one], ['gB', two]].forEach(([id]) => { $(id).onchange = () => { if (!round) { const v = idx($(id).value), q = id === 'gA' ? pair(v) : [nearest(v), ...pair(v)].filter((c, i, w) => w.indexOf(c) === i); rows.filter(r => r.s === id).forEach((r, i) => { document.querySelector(`[data-c="${r.k}"]`).value = q[i]; }); } say(''); show(); }; });
+    if (!await p) return null; return out;
+  }
+  async function placeIt(f, fresh) { const r = await gapDialog(f, fresh); if (!r) return; delete f.acc; delete f.tie; Object.assign(f, r); F.settle(s.features, st); persist(); select(f.id); centreOn(f.pts ? f.pts[0] : F.centre(f, st)); redraw(); toast('Placed by the measured distances'); }
+  // A new object: first its tape lengths, then where it stands
+  const PLACED = ['rtank', 'well', 'bore', 'gazebo'];
+  async function ask(g) { if (F.hasCorners(g)) await measure(g, true); if (!g.tie && (F.hasCorners(g) || PLACED.includes(g.type)) && find(g.id)) await placeIt(g, true); }
 
   // ---- Sheet: what is this? ----
   function choose(id) {
@@ -506,7 +537,7 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
       sheet().querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { tab = b.dataset.cat; paint(); });
       sheet().querySelectorAll('[data-as]').forEach(b => b.onclick = () => {
         const g = F.retype(f, b.dataset.as, st); if (!g) return toast('This outline is too thin. Drag its corners apart first.');
-        s.features[s.features.indexOf(f)] = g; persist(); select(id); if (fresh && F.hasCorners(g)) measure(g, true);
+        s.features[s.features.indexOf(f)] = g; persist(); select(id); if (fresh) ask(g);
       });
       $('cLater').onclick = () => fresh ? menu() : select(id);
       if ($('cDel')) $('cDel').onclick = async () => { if (!await confirmBox('Delete this outline?', 'Its marked corners will be removed from the plan.', 'Delete', 'danger')) return; s.features = s.features.filter(x => x.id !== id && x.of?.id !== id); persist(); menu(); };
@@ -522,7 +553,7 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     const t = typeOf(f), [o] = F.describe({ features: [f], stations: st }), row = (a, b) => `<div><span>${a}</span><b>${b}</b></div>`;
     let info = '';
     if (o.set) info = row(o.set.inside ? 'To boundary' : 'Outside or on boundary', `${fmtLen(o.set.d)} (${esc(o.set.side)})`);
-    if (f.src === 'gps') info += row('Placed by GPS', `±${f.acc} m`); else if (f.gaps) info += row('Measured to', f.gaps.map(g => `${esc(g.a)}–${esc(st[(st.findIndex(p => p.id === g.a) + 1) % st.length].id)}: ${fmtLen(g.d)}`).join(', ')); else if (f.tie) info += row('Taped from', `${esc(f.tie.a)} and ${esc(f.tie.b)}`);
+    if (f.src === 'gps') info += row('Placed by GPS', `±${f.acc} m`); else if (f.gaps) info += row('Measured to', F.gapLines(f, st).map(g => `${g.corner ? `${g.corner} to ` : ''}${esc(g.side)}: ${fmtLen(g.d)}`).join('<br>')); else if (f.tie) info += row('Taped from', `${esc(f.tie.a)} and ${esc(f.tie.b)}`);
     if (o.side) info += row('On side', `${esc(o.side)}, ${fmtLen(f.on.at)} from ${esc(f.on.a)}`) + row('Width', fmtLen(f.on.w)); else if (o.length) info += row(t.geom === 'poly' ? 'Around' : 'Length', fmtLen(o.length));
     if (o.along) info += row('Beside', `${esc(o.along)}, ${{ out: 'outside', in: 'inside', on: 'on the line' }[f.along.where]}`);
     if (o.meets) info += row('Meets the land', `${esc(o.meets)}, ${fmtLen(f.meet.at)} from ${esc(f.meet.a)}`);
@@ -547,19 +578,21 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
       <div class="warnbox" id="eWarn" hidden></div>
       <div class="facts">${info}</div>
       <p class="hint">${f.along ? 'It stays beside the boundary, also when the corners are corrected.' : f.of ? 'The steps stay on their path.' : `Drag ${f.type === 'gate' ? 'a round handle along the boundary' : f.pts ? 'the round handles' : 'it on the map'} to move it.`}</p>
-      ${f.pts ? '' : `<button class="btn wide" id="eGap" style="margin-bottom:8px">${f.gaps ? 'Change distance to compound wall' : 'Distance to compound wall (optional)'}</button>`}
+      ${f.pts && !o.sides ? '' : `<button class="btn wide" id="eGap" style="margin-bottom:8px">${f.gaps ? 'Change distances to the boundary' : 'Distance to the boundary, 2 sides'}</button>`}
       <div class="actions three">${f.pts ? '' : `<button class="btn" id="eTape">${f.tie ? 'Change tape' : 'Tape it'}</button>`}${f.tie ? '<button class="btn" id="eFlip">Other side</button>' : ''}${f.type === 'slope' ? '<button class="btn" id="eRev">Reverse</button>' : ''}
         ${t.geom === 'line' && t.max !== 2 && f.pts.length > 2 && !f.along && !f.of && !f.meet && !f.from && !['steps', 'trench'].includes(f.type) ? `<button class="btn" id="eJoin">${f.closed ? 'Open the ends' : 'Join the ends'}</button>` : ''}${t.geom === 'line' && !f.closed ? '' : '<button class="btn" id="eAs">Change type</button>'}<button class="btn" id="eMore">Add another</button></div>`;
+    if (sheet().querySelector('.len-in[data-free]')) sheet().querySelector('.sheet-head').insertAdjacentHTML('afterend', unitSeg());
     const upd = fn => { fn(); persist(); select(id); };
     $('eOk').onclick = () => { document.activeElement?.blur(); menu(); };
     $('eN').onchange = e => { f.name = e.target.value.trim(); persist(); };
     const len = (key, fn) => sheet().querySelectorAll(`[data-len="${key}"]`).forEach(i => i.onchange = () => {
       const v = readTape(key); if (!(v >= 0)) return toast('Enter a number.'); fn(v); persist(); redraw(); facts(f); });
     if (t.geom === 'rect') {
-      const one = (k, v) => { if (!(v > 0)) return; if (o.sides) F.applyTapes(f, { ...f.tapes, [k]: v }, st); else f[k ? 'l' : 'w'] = v; };
+      const one = (k, v) => { if (!(v > 0)) return; if (o.sides) F.applyTapes(f, { ...f.tapes, [k]: v }, st), F.settle(s.features, st); else f[k ? 'l' : 'w'] = v; };
       len('eW', v => one(0, v)); len('eL', v => one(1, v));
-      const turn = a => { f.rot = Math.round(G.norm360(a) * 10) / 10; $('eDeg').textContent = Math.round(f.rot) + '°'; $('eR').value = f.rot;
-        sheet().querySelectorAll('[data-face]').forEach(b => b.classList.toggle('on', +b.dataset.face === Math.round(f.rot))); redraw(); };
+      const turn = a => { if (f.gaps?.[0]?.c != null) f.gaps = f.gaps.filter((g, i, q) => q.findIndex(x => x.a === g.a) === i);      // turned by hand: one distance for each side stays
+        f.rot = Math.round(G.norm360(a) * 10) / 10; $('eDeg').textContent = Math.round(f.rot) + '°'; $('eR').value = f.rot;
+        sheet().querySelectorAll('[data-face]').forEach(b => b.classList.toggle('on', +b.dataset.face === Math.round(f.rot))); F.settle(s.features, st); redraw(); };
       sheet().querySelectorAll('[data-face]').forEach(b => b.onclick = () => { turn(+b.dataset.face); persist(); facts(f); });
       $('eR').oninput = e => turn(+e.target.value); $('eR').onchange = () => { persist(); facts(f); };
       // Lining up picks the direction closest to the present one, so the front does not jump around.
@@ -577,7 +610,7 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     if ($('eFl')) $('eFl').onclick = () => upd(() => f.pts.reverse());
     sheet().querySelectorAll('[data-on]').forEach(b => b.onclick = () => runOn(f, b.dataset.on)); sheet().querySelectorAll('[data-less]').forEach(b => b.onclick = () => upd(() => { delete f[b.dataset.less]; F.settle(s.features, st); }));
     if ($('eWay')) $('eWay').onclick = () => wayIn(f);
-    if ($('eGap')) $('eGap').onclick = async () => { const r = await gapDialog(f); if (r) { delete f.acc; delete f.tie; upd(() => Object.assign(f, r)); centreOn(F.centre(f, st)); } };
+    if ($('eGap')) $('eGap').onclick = () => placeIt(f);
     if ($('eTape')) $('eTape').onclick = async () => { const r = await tapeDialog(f); if (r) { delete f.acc; delete f.gaps; upd(() => Object.assign(f, r)); centreOn(F.centre(f, st)); } };
     if ($('eFlip')) $('eFlip').onclick = () => upd(() => { f.tie.side *= -1; Object.assign(f, F.anchor(f, st)); });
     if ($('eRev')) $('eRev').onclick = () => upd(() => f.pts.reverse());
@@ -587,7 +620,7 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     $('eDel').onclick = async () => { if (!await confirmBox('Delete this object?', `${esc(f.name || t.name)}${s.features.some(x => x.of?.id === id) ? ' and the steps on it' : ''} will be removed from the plan.`, 'Delete', 'danger')) return; s.features = s.features.filter(x => x.id !== id && x.of?.id !== id); F.settle(s.features, st); persist(); menu(); };
     sheet().scrollTop = 0; centreOn(spot); redraw();
   }
-  const sideRows = o => o.sides.slice(0, 30).map(x => `<div class="${x.how}"><b>${x.name}</b><span>${fmtLen(x.len)}</span><small>${{ tape: 'tape', opposite: 'as opposite side', marked: 'as marked', entered: '' }[x.how]}${x.diagonal ? ', across' : ''}</small></div>`).join('');
+  const sideRows = o => o.sides.slice(0, 30).map(x => `<div class="${x.how}"><b>${x.name}</b><span>${fmtLen(x.len)}</span><small>${{ tape: 'tape', opposite: 'opposite', marked: 'as marked', entered: '' }[x.how]}${x.diagonal ? ', across' : ''}</small></div>`).join('');
   function facts(f) {          // refresh the figures without rebuilding the inputs being typed in
     const box = sheet().querySelector('.facts'); if (!box) return;
     const [o] = F.describe({ features: [f], stations: st }), row = (a, b) => `<div><span>${a}</span><b>${b}</b></div>`;
@@ -609,6 +642,7 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
         el.addEventListener('scroll', see, { passive: true }); new MutationObserver(see).observe(el, { childList: true }); map.on('resize', see);
         more.onclick = () => el.scrollBy({ top: el.clientHeight * .7, behavior: 'smooth' });
         for (const k of ['touchstart', 'touchmove']) el.addEventListener(k, e => e.stopPropagation(), { passive: true });   // the map must never see swipes made on the panel
+        document.addEventListener('tapeunit', () => { if (mode === 'edit' && sel && $('modal').hidden && !$('v-objects')?.hidden) select(sel); });
         $('objLocate').onclick = () => { startGps(); const f = recent.at(-1); if (f) centreOn(f, Math.max(19, map.getZoom())); else toast('Finding your position…'); };
       }
       map.setView(ringOf()[0], 18, { animate: false }); map.invalidateSize({ animate: false }); menu(); fit(); redraw();
