@@ -1,7 +1,7 @@
 // Survey report: A4 boundary plan (SVG, drawn to scale on the UTM grid) + coordinate & line schedules.
 import { offsetLatLon, AREA_UNITS, FT, fmtBearing, fmtAngle, fmtLatLonDMS, fmtNum, toUTM, quickDist, ACC_TO_SIGMA, SIGMA_TO_R95, dms, outline } from './geo.js';
 import { letter, describe, isInside } from './features.js';
-import { TYPES, LINE_W, drawSymbol, iconSVG, lineSVG, areaSVG, groundSVG, lettering } from './symbols.js';
+import { TYPES, LINE_W, drawSymbol, iconSVG, lineSVG, areaSVG, groundSVG } from './symbols.js';
 import { nextTo, nextName, nextNo, sideLine, fourSides, sideWords } from './beside.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -194,6 +194,7 @@ function planSVG(survey, P, terrain, cfg, Ad, detail, band = 0) {         // det
     ...(work || terrain?.contours ? [[terrain?.contours ? line('#a0642b', .3) : () => '', terrain?.contours ? `Contour (${terrain.contours.interval} m, DEM)` : 'Contours not available']] : []),
     ...(survey.ground === 'grass' ? [[(a, y) => groundSVG([[a, y - 1.5], [a + 7, y - 1.5], [a + 7, y + 1.5], [a, y + 1.5]], .7), 'Grass']] : []),
     ...[...kinds].map(([t, n]) => [(a, y) => `<g transform="translate(${(a + 3.5).toFixed(2)} ${y.toFixed(2)}) scale(.037)">${iconSVG(t).replace(/^<svg[^>]*>|<\/svg>$/g, '')}</g>`, truncate(TYPES[t].name, 24) + (n > 1 ? ` (${n})` : '')]),
+    ...(kinds.size ? [[(a, y) => `<text x="${a + 3.5}" y="${(y + .62).toFixed(2)}" font-weight="600" text-anchor="middle">1, 2, 3</text>`, 'Number in object schedule']] : []),
     ...(dims ? [[(a, y) => `<path d="M${a} ${y}H${a + 7}M${a + 1.1} ${y - .45}L${a} ${y}L${a + 1.1} ${y + .45}M${a + 5.9} ${y - .45}L${a + 7} ${y}L${a + 5.9} ${y + .45}" fill="none" stroke="#7a1070" stroke-width="0.22"/>`, 'Taped distance to boundary']] : [])];
   const northBox = [draw.x + draw.w - 21, draw.y, draw.x + draw.w, draw.y + 31];
   const busy = [...inWay.map(p => [...p, 1]), ...pp.flatMap((b, i) => { const a = pp.at(i - 1), n = Math.max(1, Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]))); return Array.from({ length: n }, (_, j) => [a[0] + (b[0] - a[0]) * j / n, a[1] + (b[1] - a[1]) * j / n, 6.5, 2]); })];
@@ -225,7 +226,7 @@ function planSVG(survey, P, terrain, cfg, Ad, detail, band = 0) {         // det
     }
     return best;
   };
-  // Names go where they cover nothing; in a dense grove only the number is written (see the schedule).
+  // Numbers go where they cover nothing
   const fixed = [], pad = (x, y, q) => fixed.push([x - q, y - q, x + q, y + q]);
   ps.forEach(p => { const dl = Math.hypot(p[0] - cx, p[1] - cy) || 1; pad(p[0], p[1], 1); pad(p[0] + (p[0] - cx) / dl * 3.6, p[1] + (p[1] - cy) / dl * 3.6, 1.6); });
   pp.forEach((p, i) => {
@@ -272,7 +273,7 @@ function planSVG(survey, P, terrain, cfg, Ad, detail, band = 0) {         // det
       }
       return false;
     };
-    if (!put(`${n.no} ${truncate(lettering(n.o.f), 26)}${n.o.side ? ` ${fmtTape(n.o.length)}` : n.o.f.type === 'steps' ? (n.o.f.n ? `, ${n.o.f.n}` : '') : n.o.wide && n.o.f.w ? ` ${fmtTape(n.o.f.w)} wide` : ''}${n.o.grade ? ` 1 in ${fmtNum(100 / n.o.grade, n.o.grade > 10 ? 1 : 0)}` : ''}`, 1.8) && !put(String(n.no), 1.8))
+    if (!put(String(n.no), 1.8))      // the legend says what a picture is, the schedule what belongs to its number
       lettered += `<text x="${n.x.toFixed(2)}" y="${n.y.toFixed(2)}" font-size="1.8" font-weight="700">${n.no}</text>`;
   });
   if (lettered) s += `<g fill="#111" text-anchor="middle" dominant-baseline="central" stroke="#fff" stroke-width="0.55" stroke-linejoin="round" paint-order="stroke">${lettered}</g>`;

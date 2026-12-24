@@ -220,7 +220,7 @@ The phone picks up the new version the next time the app is opened with internet
 
 ### What the survey report contains
 - **Sheet 1, boundary plan** drawn to a standard scale (1:500, 1:1000, 1:2000…) on the UTM grid: grid ticks with
-  eastings/northings, north arrow with grid/true north convergence, scale bar, a legend that explains every tree, building and line on the sheet, every line annotated with
+  eastings/northings, north arrow with grid/true north convergence, scale bar, a legend that explains every tree, building and line on the sheet (the drawing itself only carries their numbers), every line annotated with
   grid bearing (WCB) and ground distance, station labels, area, DEM contours, and an engineering title block
   (project, client, location, survey no., date, datum, projection, instrument, surveyed/checked by, signature).
 - **Schedules**: station coordinates (lat/long in DMS and decimal, UTM E/N, elevation, interior angles with angle-sum

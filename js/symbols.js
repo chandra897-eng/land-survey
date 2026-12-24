@@ -339,5 +339,5 @@ export function iconSVG(type, px = 44) {
   else v = lineSVG(type, type === 'slope' ? [[-36, -30], [36, 30]] : type === 'trench' ? [[-46, 14], [-22, -6], [4, 4], [24, 8], [46, -10]] : type === 'stream' ? [[-42, 12], [-24, -8], [-4, 6], [16, 10], [42, -14]] : type === 'path' ? [[-40, 24], [-12, 10], [10, -8], [40, -22]] : type === 'gate' ? [[-34, -10], [34, -10]] : [[-46, 0], [46, 0]], { slope: 11, fence: 13, wall: 20, power: 11, gate: 9, trench: 15, steps: 17 }[type] || 10);
   return `<svg class="sym" width="${px}" height="${px}" viewBox="-50 -50 100 100" aria-hidden="true">${v}</svg>`;
 }
-// Every object is named on the plan, so nobody has to guess what a picture means.
+// Every object is named on the map in the app; the printed plan has a legend instead.
 export const lettering = f => f.name || { room: 'Room', shed: 'Shed', coconut: 'Coconut', areca: 'Areca', palmyra: 'Palmyra', jack: 'Jackfruit', mango: 'Mango', banana: 'Banana', tree: 'Tree', shrub: 'Plant', flower: 'Flowers', stream: 'Stream', garden: 'Garden', well: 'Well', pole: 'Pole', path: 'Path', wall: 'Wall', neem: 'Neem', teak: 'Teak', cashew: 'Cashew', coffee: 'Coffee', pepper: 'Pepper', septic: 'Septic', cattle: 'Cattle', light: 'Light', trench: 'Water trench', steps: 'Steps', stone: 'Stone', culvert: 'Culvert' }[f.type] || typeOf(f).name;

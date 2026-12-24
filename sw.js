@@ -1,5 +1,5 @@
 // Service worker: makes the app open with no internet, and serves downloaded map tiles from the phone.
-const VERSION = 'v1.12.0';
+const VERSION = 'v1.12.1';
 const APP_CACHE = 'ls-app-' + VERSION;
 const TILE_CACHE = 'ls-tiles-v1';
 const APP_FILES = [
