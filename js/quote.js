@@ -9,7 +9,7 @@ export function cleanQuote(q) {
   const o = {};
   for (const [k, n] of Object.entries(TEXT)) if (typeof q[k] === 'string' && q[k].trim()) o[k] = q[k].slice(0, n);
   for (const [k, n] of Object.entries(NUMS)) if (Number.isFinite(q[k]) && q[k] >= 0) o[k] = Math.min(n, Math.round(q[k]));
-  for (const k of ['total', 'list']) if (typeof q[k] === 'boolean') o[k] = q[k];
+  for (const k of ['total', 'list', 'sides', 'places']) if (typeof q[k] === 'boolean') o[k] = q[k];
   if (o.date && !(/^\d{4}-\d\d-\d\d$/.test(o.date) && !isNaN(Date.parse(o.date)))) delete o.date;
   return Object.keys(o).length ? o : null;
 }
@@ -31,7 +31,7 @@ export function inWords(v) {
   const n = Math.round(v); return n > 0 ? `Rupees ${say(n)} Only` : 'Rupees Zero Only';
 }
 // parts: [{ f, r, list, c }] for each kind of fence; pics(x) gives its drawings
-export function quoteHTML(s, q, parts, { esc, len, pics }) {
+export function quoteHTML(s, q, parts, { esc, len, pics, detail = () => '', places = () => '' }) {
   const lines = t => esc(t).replace(/\n/g, '<br>'), many = parts.length > 1, sum = parts.reduce((a, x) => a + x.c.total, 0), run = parts.reduce((a, x) => a + x.r.run, 0), date = q.date || todayIST();
   const who = (title, a) => `<td><small>${title}</small>${a.filter(Boolean).map((t, i) => i ? `<div>${t}</div>` : `<b>${t}</b>`).join('')}</td>`;
   const work = x => { const g = x.r.sides.flatMap(d => d.gates.map(y => `${len(y.width)} on side ${d.name}`)); return `<tr><td class="b">${esc(KINDS[x.f.type])}</td><td class="r b">${fmtNum(x.r.run / FT, 0)} ft</td><td class="r">${len(x.r.height)}</td><td class="r">${x.r.posts + x.r.stays || '—'}</td><td>${x.r.sides.map(d => esc(d.name)).join(', ')}</td><td>${g.length ? esc(g.join('; ')) : 'None'}</td></tr>`; };
@@ -45,6 +45,7 @@ export function quoteHTML(s, q, parts, { esc, len, pics }) {
     <h3>Price</h3><table class="tbl big"><thead><tr><th>Item</th><th>${q.total ? 'Details' : 'Quantity and price'}</th><th>Amount</th></tr></thead><tbody>${rows.map(([a, b, v]) => `<tr><td class="b">${esc(a)}</td><td>${esc(b)}</td><td class="r b">${rupees(v)}</td></tr>`).join('')}<tr class="tf"><td class="b" colspan="2">Total for ${fmtNum(run / FT, 0)} ft of fence<small>${inWords(sum)}</small></td><td class="r b">${rupees(sum)}</td></tr></tbody></table>
     ${missing.length ? `<p class="note" style="font-size:11px"><b>Not included in this price:</b> ${esc(missing.join(', '))}.</p>` : ''}
     <div class="keep"><h3>Terms</h3><ol class="notes" style="font-size:11px">${terms.map(t => `<li>${esc(t)}</li>`).join('')}</ol>${q.note ? `<h3>Notes</h3><p class="note" style="font-size:11px">${lines(q.note)}</p>` : ''}</div>
+    ${parts.map(x => { const h = detail(x); return h && `<h3>${many ? `${esc(KINDS[x.f.type])}: s` : 'S'}tatement of each side</h3>${h}`; }).join('')}
     ${q.list === false ? '' : parts.map(x => `<h3>Materials${many ? `, ${esc(KINDS[x.f.type]).toLowerCase()}` : ''}</h3><table class="tbl"><thead><tr><th>Item</th><th>Quantity</th><th>Details</th></tr></thead><tbody>${x.list.map(b => `<tr><td class="b">${esc(b.name)}</td><td class="r b">${esc(b.show)}</td><td>${esc(b.why)}</td></tr>`).join('')}</tbody></table>`).join('')}
-    ${parts.map(x => `<div class="fence-pics keep"><h3>${many ? `${esc(KINDS[x.f.type])}: one` : 'One'} bay, and pillars around the boundary</h3>${pics(x).map(p => `<div class="pic">${p}</div>`).join('')}</div>`).join('')}</div>`;
+    ${parts.map(x => `<div class="fence-pics keep"><h3>${many ? `${esc(KINDS[x.f.type])}: one` : 'One'} bay, and pillars around the boundary</h3>${pics(x).map(p => `<div class="pic">${p}</div>`).join('')}</div>`).join('')}${parts.map(x => { const h = places(x); return h && `${many ? `<h3>${esc(KINDS[x.f.type])}</h3>` : ''}${h}`; }).join('')}</div>`;
 }

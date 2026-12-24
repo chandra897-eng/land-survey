@@ -2,6 +2,7 @@
 import { FENCE_DEFAULTS, KINDS, POSTS, MESHES, BLOCKS, SOLD_BY, PRICE_BY, isWire, linesKey, fenceQuantities, fenceCost, bill, rupees } from './fence.js';
 import { fmtNum, FT } from './geo.js';
 import { newQuote, quoteHTML } from './quote.js';
+import { statement, lineChoices, sidesHTML, placesHTML, screenHTML } from './statement.js';
 
 const n0 = v => fmtNum(v, 0), both = m => `${n0(m / FT)} ft`;
 const wireLen = (o, m) => o.wireUnit === 'm' ? `${n0(m)} m` : both(m);      // wire and mesh, in the unit chosen on the screen
@@ -97,6 +98,7 @@ export function createFenceUI({ $, esc, toast, fmtLen, lenInputs, readLen, save,
       // The same boundary with every kind of fence, at the prices entered so far
       if ($('fxCmp').open) $('fxCmpT').innerHTML = `<table class="mini fence-list"><tbody>${kinds.map(([k, t]) => { const x = { ...o, type: k, priceBy: 'items' }, q2 = fenceQuantities(P, x), k2 = fenceCost(x, q2, len), main = { wire: 'pWire', mesh: 'pMesh', precast: 'pSlab', wall: 'pBlock', sheet: 'pSheet' }[k];
         return `<tr><td><b>${t}</b><small>${n0(q2.posts + q2.stays)} pillars${k2.missing.length ? `, ${k2.missing.length} prices missing` : ''}</small></td><td class="r"><b>${k2.amounts[main] ? rupees(k2.total) + (k2.missing.length ? ' +' : '') : 'No price yet'}</b></td></tr>`; }).join('')}</tbody></table>`;
+      const open = $('fxPlaces')?.open; $('fxSides').innerHTML = screenHTML(o, r, statement(P, o, r), r.lines || isWire(o) ? lineChoices(P, o, len) : [], esc); if (open) $('fxPlaces').open = true;
       $('fxNot').textContent = LEAVES_OUT(o);
     };
 
@@ -137,6 +139,7 @@ export function createFenceUI({ $, esc, toast, fmtLen, lenInputs, readLen, save,
             ${o.items.map((x, i) => `<div class="own"><input data-on="${i}" value="${esc(x.name || '')}" placeholder="Item" aria-label="Item"><input data-oq="${i}" type="number" inputmode="decimal" min="0" step="any" value="${x.qty || ''}" placeholder="Qty" aria-label="Quantity"><input data-op="${i}" type="number" inputmode="decimal" min="0" step="any" value="${x.price || ''}" placeholder="₹ each" aria-label="Price each"><button class="btn sm" data-ox="${i}" aria-label="Remove">✕</button></div>`).join('')}
             <button class="btn wide" id="fxOwn">Add an item</button>
             <div class="grid2">${num('pOther', 'Transport and other', '₹')}${num('tax', 'Tax (GST)', '%')}</div></div>
+          <h2 class="sec">Each side in detail</h2><div class="card" id="fxSides"></div>
           <h2 class="sec">Rough cost</h2><div id="fxCost"></div>
           <details class="slope" id="fxCmp"><summary>Compare all kinds of fence</summary><div id="fxCmpT"></div><p class="hint">Uses the prices you have entered. A + means some prices are still missing.</p></details>
           <h2 class="sec">Pillars around the boundary</h2><div class="card"><div id="fxPlan"></div><p class="hint" style="margin:6px 0 0">Black dots are pillars, orange lines are gates.</p></div>
@@ -170,7 +173,7 @@ export function createFenceUI({ $, esc, toast, fmtLen, lenInputs, readLen, save,
         whole.more.push(f); cur = all().length - 1; o = f; draw(); scrollTo(0, 0); toast(used.every(Boolean) ? 'Tick the sides for this fence. They move over from the other one.' : 'This fence takes the sides that were left.', 4500); };
       if ($('fxDel')) $('fxDel').onclick = () => { whole.more.splice(cur - 1, 1); cur = 0; o = whole; draw(); scrollTo(0, 0); toast('Removed. Tick its sides again if this fence should cover them.', 4000); };
       $('fxGate').onclick = () => { const i = P.lines.reduce((m, l, j) => o.off.includes(j) || (l.arc ?? l.length) <= (P.lines[m] ? P.lines[m].arc ?? P.lines[m].length : 0) ? m : j, -1); if (i < 0) return toast('Choose a side to fence first.'); o.gates.push({ side: i, width: 3.6576, at: 0, price: 0 }); draw(); };
-      const parts = () => all().map((f, i) => { const r = fenceQuantities(P, f); return { f, r, i, list: bill(f, r, len), c: fenceCost(f, r, len) }; }).filter(x => x.r.run), title = x => `${whole.more.length ? names(x.i) + ': ' : ''}${KINDS[x.f.type]}`, sum = p => p.length > 1 && p.some(x => x.c.total) ? rupees(p.reduce((q, x) => q + x.c.total, 0)) : '';
+      const parts = () => all().map((f, i) => { const r = fenceQuantities(P, f); return { f, r, i, t: statement(P, f, r), list: bill(f, r, len), c: fenceCost(f, r, len) }; }).filter(x => x.r.run), title = x => `${whole.more.length ? names(x.i) + ': ' : ''}${KINDS[x.f.type]}`, sum = p => p.length > 1 && p.some(x => x.c.total) ? rupees(p.reduce((q, x) => q + x.c.total, 0)) : '';
       $('fxQuote').onclick = async () => {
         const p = parts(), miss = [...new Set(p.flatMap(x => x.c.missing))];
         if (p.some(x => x.r.errors.length)) return toast('First correct the gates. See the note above the material list.', 4500);
@@ -182,12 +185,12 @@ export function createFenceUI({ $, esc, toast, fmtLen, lenInputs, readLen, save,
           <h2 class="sec">Quote from</h2>${t('by', 'Your name or business', 'text', 'maxlength="80"')}${t('byPhone', 'Phone', 'tel', 'maxlength="30"')}${area('byPlace', 'Address', 160)}${t('gst', 'GSTIN, if you have one', 'text', 'maxlength="20" autocapitalize="characters"')}
           <h2 class="sec">Dates and payment</h2><div class="grid2">${t('no', 'Quote number', 'text', 'maxlength="30"')}${t('date', 'Date', 'date')}${n('valid', 'Price valid for', 'days')}${n('days', 'Work takes', 'days')}${n('adv', 'Advance', '%')}</div>
           ${area('note', 'Notes', 600, 'For example: water and power given by the owner')}
-          <label class="check"><input type="checkbox" data-qc="total" ${q.total ? 'checked' : ''}> Show only the total, not the price of each item</label><label class="check"><input type="checkbox" data-qc="list" ${q.list === false ? '' : 'checked'}> Add the list of materials</label>`,
+          <label class="check"><input type="checkbox" data-qc="total" ${q.total ? 'checked' : ''}> Show only the total, not the price of each item</label><label class="check"><input type="checkbox" data-qc="list" ${q.list === false ? '' : 'checked'}> Add the list of materials</label><label class="check"><input type="checkbox" data-qc="sides" ${q.sides === false ? '' : 'checked'}> Add the length and wire of each side</label><label class="check"><input type="checkbox" data-qc="places" ${q.places === false ? '' : 'checked'}> Add the distance of every pillar</label>`,
         [{ label: 'Close', value: false }, { label: 'Make the PDF', value: true, cls: 'primary' }]);
         const card = $('modalCard'), each = (sel, ev, fn) => card.querySelectorAll(sel).forEach(e => { e[ev] = () => { fn(e); save(s); }; });      // kept while typing, also when closed
         each('[data-qt]', 'oninput', e => { q[e.dataset.qt] = e.value; }); each('[data-qn]', 'oninput', e => { q[e.dataset.qn] = Math.min(e.dataset.qn === 'adv' ? 100 : 999, Math.round(Math.max(0, parseFloat(e.value) || 0))); }); each('[data-qc]', 'onchange', e => { q[e.dataset.qc] = e.checked; }); card.scrollTop = 0;
         if (!await wait) return;
-        makePDF(quoteHTML(s, q, p, { esc, len, pics: x => [sketch(x.f, x.r, len), planSketch(P, x.f, x.r)] }), `Fencing quote ${q.no || ''} ${q.to || s.project.name || ''}`, `Fencing quote ${q.no || ''}`);
+        makePDF(quoteHTML(s, q, p, { esc, len, detail: x => (q.sides === false ? '' : sidesHTML(x.f, x.r, x.t, esc)) , places: x => q.places === false ? '' : placesHTML(x.t, esc), pics: x => [sketch(x.f, x.r, len), planSketch(P, x.f, x.r)] }), `Fencing quote ${q.no || ''} ${q.to || s.project.name || ''}`, `Fencing quote ${q.no || ''}`);
       };
       $('fxShare').onclick = () => { const p = parts(); shareText(`Fence for ${s.project.name || 'the plot'}`, p.map(x => `${title(x)}, ${both(x.r.run)}\n${x.list.map(b => `${b.name}: ${b.show}${b.why ? ` (${b.why})` : ''}`).join('\n')}${x.c.total ? `\n\nCost\n${x.c.rows.map(([a, b, v]) => `${a}: ${rupees(v)}${b ? ` (${b})` : ''}`).join('\n')}\nRough total: ${rupees(x.c.total)}` : ''}${x.c.missing.length ? `\nNo price yet: ${x.c.missing.join(', ')}` : ''}`).join('\n\n') + (sum(p) ? `\n\nAll fences together: ${sum(p)}` : '')); };
       $('fxPdf').onclick = () => { const p = parts();
@@ -196,7 +199,7 @@ export function createFenceUI({ $, esc, toast, fmtLen, lenInputs, readLen, save,
           ${x.c.rows.length ? `<div class="keep"><h3>Rough cost</h3><table class="tbl big"><thead><tr><th>Item</th><th>Quantity and price</th><th>Amount</th></tr></thead><tbody>${x.c.rows.map(([a, b, v]) => `<tr><td class="b">${esc(a)}</td><td>${esc(b)}</td><td class="r b">${rupees(v)}</td></tr>`).join('')}<tr><td class="b" colspan="2">${x.c.missing.length ? 'Total so far' : 'Rough total'}, about ${rupees(x.c.perFoot)} for each foot of fence</td><td class="r b">${rupees(x.c.total)}</td></tr>${x === p.at(-1) && sum(p) ? `<tr><td class="b" colspan="2">All fences together</td><td class="r b">${sum(p)}</td></tr>` : ''}</tbody></table>${x.c.missing.length ? `<p class="note">Not in this total, no price yet: ${esc(x.c.missing.join(', '))}.</p>` : ''}</div>` : ''}
           <p class="note">${LEAVES_OUT(x.f)}</p>
           <div class="fence-pics keep"><h3>One bay, and pillars around the boundary</h3><div class="pic">${sketch(x.f, x.r, len)}</div><div class="pic">${planSketch(P, x.f, x.r)}</div></div>
-          <h3>Sides</h3><table class="tbl"><thead><tr><th>Side</th><th>Length</th><th>Gates</th><th>Fenced length</th><th>Gaps between pillars</th></tr></thead><tbody>${x.r.sides.map(q => `<tr><td class="c b">${esc(q.name)}</td><td class="r">${len(q.length)}</td><td class="c">${q.gates.length ? q.gates.map(g => `${len(g.width)}, ${len(g.start)} from ${esc(q.name.split('–')[0])}`).join('; ') : '—'}</td><td class="r">${len(q.net)}</td><td class="r">${q.bays || '—'}</td></tr>`).join('')}</tbody></table></div>`).join(''),
+          <h3>Statement of each side</h3>${sidesHTML(x.f, x.r, x.t, esc)}${placesHTML(x.t, esc)}</div>`).join(''),
           `${s.project.name || 'Plot'} - fence material list`, 'Fence material list'); };
       result();
     };

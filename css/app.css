@@ -347,3 +347,4 @@ ol.notes { font-size: 9px; line-height: 1.45; padding-left: 16px; margin: 4px 0;
 #joinBody .area-hero, #sharedBody .area-hero { margin-top: 0; } .join-m input { border: 1px solid var(--line); border-radius: 12px; font: inherit; }
 
 .tbl.quote-who td { width: 50%; line-height: 1.45; } .tbl.quote-who td b { font-size: 13px; }
+.tbl.sides-t { font-size: 10.5px; } .tbl.places { table-layout: fixed; } .tbl.places td { font-size: 10px; } #fxSides td small { display: block; }
