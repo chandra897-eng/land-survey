@@ -83,7 +83,7 @@ export function toDXF(survey, P, terrain) {
     } else { g(0, 'CIRCLE'); g(8, layer); g(10, c.E.toFixed(4)); g(20, c.N.toFixed(4)); g(30, 0); g(40, (o.w / 2).toFixed(4)); }
     g(0, 'TEXT'); g(8, layer); g(10, c.E.toFixed(3)); g(20, c.N.toFixed(3)); g(30, 0); g(40, (th * 0.6).toFixed(2));
     g(1, `${i + 1} ${o.name}${o.grade ? ` 1 in ${(100 / o.grade).toFixed(0)}` : ''}`.replace(/[\r\n]+/g, ' '));
-    (o.gaps || []).forEach(x => { const a = U(x.from), b = U(x.to); g(0, 'LINE'); g(8, layer); g(10, a.E.toFixed(3)); g(20, a.N.toFixed(3)); g(30, 0); g(11, b.E.toFixed(3)); g(21, b.N.toFixed(3)); g(31, 0); });
+    (o.lines || []).forEach(x => { const a = U(x.from), b = U(x.to); g(0, 'LINE'); g(8, layer); g(10, a.E.toFixed(3)); g(20, a.N.toFixed(3)); g(30, 0); g(11, b.E.toFixed(3)); g(21, b.N.toFixed(3)); g(31, 0); });
     if (o.corners) o.corners.map(U).forEach((u, j) => { g(0, 'TEXT'); g(8, layer); g(10, u.E.toFixed(3)); g(20, u.N.toFixed(3)); g(30, 0); g(40, (th * 0.4).toFixed(2)); g(1, letter(j)); });
   });
   if (terrain?.contours) {

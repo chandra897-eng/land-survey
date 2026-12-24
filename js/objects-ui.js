@@ -24,7 +24,7 @@ export function drawFeatures(map, group, survey, { selected, fmt, draggable = fa
     if (size < (sel ? 60 : 130)) return; const put = (p, d, html) => { const b = G.quickBearing(m, p) * Math.PI / 180; L.marker([p.lat, p.lon], { interactive: false, zIndexOffset: 850, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="abc" style="left:${(Math.sin(b) * d).toFixed(1)}px;top:${(-Math.cos(b) * d).toFixed(1)}px">${html}</div>` }) }).addTo(group); };
     if (n < 27) c.forEach((p, i) => put(p, 13, `<b>${F.letter(i)}</b>`));
     if (sel && fmt) F.sidesOf(f, survey.stations).forEach((s, i) => { if (s.diagonal) return; const p = c[i], q = c[(i + 1) % n]; if (s.len / mpp > 58) put(F.middle([p, q]), 15, `<i class="${s.how === 'tape' ? 'taped' : ''}">${fmt(s.len)}</i>`); }); };
-  const reach = (f, sel) => { if (!f.gaps || !(sel || z >= 20)) return; F.gapLines(f, survey.stations).forEach(g => { L.polyline([[g.from.lat, g.from.lon], [g.to.lat, g.to.lon]], { color: '#ff5cf4', weight: 2.5, dashArray: '6 4', interactive: false }).addTo(group);
+  const reach = (f, sel) => { if (!f.gaps || f.hideGaps || !(sel || z >= 20)) return; F.gapLines(f, survey.stations).forEach(g => { L.polyline([[g.from.lat, g.from.lon], [g.to.lat, g.to.lon]], { color: '#ff5cf4', weight: 2.5, dashArray: '6 4', interactive: false }).addTo(group);
     if (sel && fmt) { const m = F.middle([g.from, g.to]); L.marker([m.lat, m.lon], { interactive: false, zIndexOffset: 840, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="abc"><i class="reach">${fmt(g.d)}</i></div>` }) }).addTo(group); } }); };
   const tag = (p, f, dy) => { if (z >= 18) L.marker([p.lat, p.lon], { interactive: false, zIndexOffset: 300, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="obj-tag" style="top:${dy}px">${esc0(lettering(f))}</div>` }) }).addTo(group); };
   if (z >= 17) nextTo(survey).forEach(g => {                                    // names of the neighbours, clear of the boundary or where they were dragged to
@@ -169,11 +169,12 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
       <div class="seg" role="tablist">${Object.entries(CATS).map(([k, n]) => `<button role="tab" aria-selected="${k === cat}" data-cat="${k}">${n}</button>`).join('')}</div>
       <div class="obj-grid">${Object.entries(TYPES).filter(([, t]) => t.cat === cat).map(([k, t]) => `<button data-type="${k}">${iconSVG(k, 46)}<span>${t.name}</span></button>`).join('')}</div>
       ${s.ground === 'grass' ? `<h2 class="sec">Ground</h2><div class="obj-list"><button id="oGround">${iconSVG('lawn', 28)}<span>Grass, full boundary</span></button></div>` : ''}
-      ${list.length ? `<h2 class="sec">On this plan (${list.length})</h2><div class="obj-list">${list.map(f => `<button data-pick="${f.id}">${iconSVG(f.type, 28)}<span>${esc(f.name || typeOf(f).name)}</span></button>`).join('')}</div>` : ''}`;
+      ${list.length ? `<h2 class="sec">On this plan (${list.length})</h2>${list.some(f => f.gaps) ? `<label class="check" style="margin:0 0 10px"><input type="checkbox" id="oLines" ${list.some(f => f.gaps && !f.hideGaps) ? 'checked' : ''}> Show distances to the boundary on the plan and PDF</label>` : ''}<div class="obj-list">${list.map(f => `<button data-pick="${f.id}">${iconSVG(f.type, 28)}<span>${esc(f.name || typeOf(f).name)}</span></button>`).join('')}</div>` : ''}`;
     $('oDone').onclick = () => onDone();
     if ($('oGround')) $('oGround').onclick = askGrass;
     $('oGate').onclick = addGate; $('oNext').onclick = neighbours; $('oWay').onclick = () => addWay(); $('oTrench').onclick = () => trench();
     $('oMark').onclick = addWhat;
+    if ($('oLines')) $('oLines').onchange = e => { list.forEach(f => { if (!f.gaps) return; if (e.target.checked) delete f.hideGaps; else f.hideGaps = true; }); persist(); redraw(); };
     sheet().querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { cat = b.dataset.cat; menu(); });
     sheet().querySelectorAll('[data-type]').forEach(b => b.onclick = () => b.dataset.type === 'lawn' ? askGrass() : b.dataset.type === 'gate' ? addGate() : b.dataset.type === 'trench' ? trench() : ['path', 'road'].includes(b.dataset.type) ? addWay(b.dataset.type) : begin(b.dataset.type));
     sheet().querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { const f = find(b.dataset.pick); select(f.id); centreOn(f.pts ? f.pts[0] : F.centre(f, st)); });
@@ -586,7 +587,7 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
       <div class="warnbox" id="eWarn" hidden></div>
       <div class="facts">${info}</div>
       <p class="hint">${f.along ? 'It stays beside the boundary, also when the corners are corrected.' : f.of ? 'The steps stay on their path.' : `Drag ${f.type === 'gate' ? 'a round handle along the boundary' : f.pts ? 'the round handles' : 'it on the map'} to move it.`}</p>
-      ${f.pts && !o.sides ? '' : `<button class="btn wide" id="eGap" style="margin-bottom:8px">${f.gaps ? 'Change distances to the boundary' : 'Distance to the boundary, 2 sides'}</button>`}
+      ${f.pts && !o.sides ? '' : `<button class="btn wide" id="eGap" style="margin-bottom:8px">${f.gaps ? 'Change distances to the boundary' : 'Distance to the boundary, 2 sides'}</button>${f.gaps ? `<label class="check" style="margin:0 0 10px"><input type="checkbox" id="eLines" ${f.hideGaps ? '' : 'checked'}> Show these distances on the plan and PDF</label>` : ''}`}
       <div class="actions three">${f.pts ? '' : `<button class="btn" id="eTape">${f.tie ? 'Change tape' : 'Tape it'}</button>`}${f.tie ? '<button class="btn" id="eFlip">Other side</button>' : ''}${f.type === 'slope' ? '<button class="btn" id="eRev">Reverse</button>' : ''}
         ${t.geom === 'line' && t.max !== 2 && f.pts.length > 2 && !f.along && !f.of && !f.meet && !f.from && !['steps', 'trench'].includes(f.type) ? `<button class="btn" id="eJoin">${f.closed ? 'Open the ends' : 'Join the ends'}</button>` : ''}${t.geom === 'line' && !f.closed ? '' : '<button class="btn" id="eAs">Change type</button>'}<button class="btn" id="eMore">Add another</button></div>`;
     if (sheet().querySelector('.len-in[data-free]')) sheet().querySelector('.sheet-head').insertAdjacentHTML('afterend', unitSeg());
@@ -619,6 +620,7 @@ export function createObjectsUI({ makeMap, unitSeg, modal, confirmBox, toast, es
     sheet().querySelectorAll('[data-on]').forEach(b => b.onclick = () => runOn(f, b.dataset.on)); sheet().querySelectorAll('[data-less]').forEach(b => b.onclick = () => upd(() => { delete f[b.dataset.less]; F.settle(s.features, st); }));
     if ($('eWay')) $('eWay').onclick = () => wayIn(f);
     if ($('eGap')) $('eGap').onclick = () => placeIt(f);
+    if ($('eLines')) $('eLines').onchange = e => { if (e.target.checked) delete f.hideGaps; else f.hideGaps = true; persist(); redraw(); };
     if ($('eTape')) $('eTape').onclick = async () => { const r = await tapeDialog(f); if (r) { delete f.acc; delete f.gaps; upd(() => Object.assign(f, r)); centreOn(F.centre(f, st)); } };
     if ($('eFlip')) $('eFlip').onclick = () => upd(() => { f.tie.side *= -1; Object.assign(f, F.anchor(f, st)); });
     if ($('eRev')) $('eRev').onclick = () => upd(() => f.pts.reverse());

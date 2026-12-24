@@ -332,7 +332,7 @@ export function describe(survey) {
       if (t.geom === 'rect') { o.ring = footprint(f, survey.stations); o.area = f.shape ? polyArea(o.ring) : o.w * o.l; }
       o.set = setback(f, survey.stations);
     }
-    if (f.gaps && f.type !== 'mark') o.gaps = gapLines(f, survey.stations);
+    if (f.gaps && f.type !== 'mark') { o.gaps = gapLines(f, survey.stations); o.lines = f.hideGaps ? [] : o.gaps; }      // lines: those shown on the plan and in the report
     if (hasCorners(f)) { o.corners = cornersOf(f, survey.stations); o.sides = sidesOf(f, survey.stations); if (o.t.geom === 'poly') o.length = o.sides.reduce((a, x) => a + (x.diagonal ? 0 : x.len), 0); }
     return o;
   });

@@ -117,6 +117,9 @@ which way the building stands, so it is moved and turned to the exact place. Dis
 building could still slide along that side. The distances are drawn on the plan and listed in the PDF, and they still hold when the
 boundary is corrected later. To change them, tap the building and then **Change distances to the boundary**.
 
+If the distances are only for your own reference, untick **Show these distances on the plan and PDF** on that building, or untick the
+box above the list **On this plan** for all of them. They stay saved and still hold the building in its place.
+
 ### Feet + inches or metres
 Every window that asks for a length has a switch **Feet + inches / Metres** at the top. For 5 feet 6 inches type 5 in the first box and 6
 in the second. Lengths already typed are converted when you switch.
@@ -217,7 +220,7 @@ The phone picks up the new version the next time the app is opened with internet
 
 ### What the survey report contains
 - **Sheet 1, boundary plan** drawn to a standard scale (1:500, 1:1000, 1:2000…) on the UTM grid: grid ticks with
-  eastings/northings, north arrow with grid/true north convergence, scale bar, legend, every line annotated with
+  eastings/northings, north arrow with grid/true north convergence, scale bar, a legend that explains every tree, building and line on the sheet, every line annotated with
   grid bearing (WCB) and ground distance, station labels, area, DEM contours, and an engineering title block
   (project, client, location, survey no., date, datum, projection, instrument, surveyed/checked by, signature).
 - **Schedules**: station coordinates (lat/long in DMS and decimal, UTM E/N, elevation, interior angles with angle-sum
