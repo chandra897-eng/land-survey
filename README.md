@@ -64,11 +64,14 @@ and the exports show the **corrected** survey, and also the **as-measured (GPS o
 - **Drag corners on the map**: line a corner up with a boundary stone or fence corner visible on the satellite image.
 - **Corner offsets**: edit any corner's offset (distance + direction from where you stood).
 - **Walked inside / outside**: if you walked e.g. 1.5 m inside a fence, enter 1.5 m and the whole boundary moves out by it.
-- **Measured side lengths and diagonals**: the most powerful correction. Tape any sides (or use lengths from documents)
-  and, for 4+ corners, **one diagonal per extra corner** (A–C for 4 corners; A–C and A–D for 5). A least-squares
-  adjustment fits the corners to those lengths together with the GPS. In a simulation with ±20 m GPS on a 4-corner
-  plot, the worst area error was 33% from GPS alone, 10% with all sides taped, and under 0.01% with sides + 1 diagonal.
-  The report lists every measured length, the adjusted length and the residual.
+- **Tape measurements and tally**: tick *I will measure the sides with a tape* on the New survey screen. After each corner
+  the app asks for the tape length from the previous one (feet + inches or metres; long sides can be added in pieces).
+  The last side, back to A, closes the tally. The app warns when tape and GPS differ a lot, lists sides still to tape,
+  shows the gap at A, then moves the corners so every side has its taped length and the boundary closes.
+  Everything can also be entered or changed on the result screen, including for surveys saved earlier.
+- **Cross measurements**: side lengths alone do not fix the angles. A tape across the plot (two corners that are not
+  neighbours) improves the area most.
+- **Add or delete a corner**: tap *Edit* next to a corner on the result screen.
 
 ### Practice at home
 Tick **Practice mode** on the New survey screen. A simulated GPS walks around a demo field so you can learn

@@ -3,7 +3,7 @@ const KEY_SURVEYS = 'ls.surveys.v1', KEY_SETTINGS = 'ls.settings.v1', KEY_AREAS 
 
 const DEFAULT_SETTINGS = {
   distUnit: 'm', primaryArea: 'acre', areaUnits: ['acre', 'sqft', 'sqm', 'ha', 'cent', 'gunta'],
-  maxAcc: 20, cornerSeconds: 30, surveyor: '', company: '', practice: false, declination: 0,
+  maxAcc: 20, cornerSeconds: 30, surveyor: '', company: '', practice: false, declination: 0, tapeMode: true, tapeUnit: 'ft',
 };
 
 const read = (k, d) => { try { const v = JSON.parse(localStorage.getItem(k)); return v ?? d; } catch { return d; } };

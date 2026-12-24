@@ -37,6 +37,15 @@ export function fmtArea(m2, unit) {
   const dp = unit === 'sqm' || unit === 'sqft' || unit === 'sqyd' ? 1 : unit === 'ha' || unit === 'acre' ? 4 : 2;
   return `${fmtNum(v, dp)} ${AREA_UNITS[unit].short}`;
 }
+// Feet and inches (to 0.1 in), e.g. 103 ft 5.3 in
+export function toFtIn(m) {
+  const t = Math.round(m / FT * 120);           // tenths of an inch
+  return { ft: Math.floor(t / 120), inch: (t % 120) / 10 };
+}
+export function fmtTape(m, unit = 'ft') {
+  if (unit === 'm') return `${fmtNum(m, 2)} m`;
+  const v = toFtIn(Math.abs(m)); return `${v.ft.toLocaleString('en-IN')} ft ${v.inch} in`;
+}
 export function fmtDist(m, unit) { return unit === 'ft' ? `${fmtNum(m / FT, 2)} ft` : `${fmtNum(m, 2)} m`; }
 
 function niceStep(range, target = 5) {
@@ -46,12 +55,12 @@ function niceStep(range, target = 5) {
 
 // ---------- Plan sheet ----------
 function planSVG(survey, P, terrain, cfg, Ad) {
-  const W = 186, H = 272;
+  const W = 172, H = 240;                                 // mm; fits A4 inside iPhone print margins at true scale
   const frame = { x: 0.5, y: 0.5, w: W - 1, h: H - 1 };
   const header = { y: 0.5, h: 13 };
-  const draw = { x: 9, y: 22, w: W - 18, h: 168 };        // drawing area (with room for grid labels)
-  const strip = { y: 197, h: 15 };
-  const tb = { y: 212, h: H - 212.5 };
+  const draw = { x: 9, y: 22, w: W - 18, h: 139 };        // drawing area (with room for grid labels)
+  const strip = { y: 168, h: 15 };
+  const tb = { y: 183, h: H - 183.5 };
 
   const E = P.utm.map(u => u.E), N = P.utm.map(u => u.N);
   const minE = Math.min(...E), maxE = Math.max(...E), minN = Math.min(...N), maxN = Math.max(...N);
@@ -107,7 +116,10 @@ function planSVG(survey, P, terrain, cfg, Ad) {
     s += `<polygon points="${rp.map(p => p.join(',')).join(' ')}" fill="none" stroke="#6b7785" stroke-width="0.3" stroke-dasharray="1.2 0.8"/>`;
   }
   s += `<polygon points="${pp.map(p => p.join(',')).join(' ')}" fill="url(#hatch)" stroke="#c00000" stroke-width="0.55" stroke-linejoin="round"/>`;
-  const cx = pp.reduce((a, p) => a + p[0], 0) / pp.length, cy = pp.reduce((a, p) => a + p[1], 0) / pp.length;
+  // Centre of area (not the mean of the corners, which drifts towards closely spaced ones)
+  let cA = 0, cx = 0, cy = 0;
+  pp.forEach((p, i) => { const q = pp[(i + 1) % pp.length], w = p[0] * q[1] - q[0] * p[1]; cA += w; cx += (p[0] + q[0]) * w; cy += (p[1] + q[1]) * w; });
+  cx /= 3 * cA; cy /= 3 * cA;
 
   // Line annotations: grid bearing + ground distance, placed outside the parcel
   P.lines.forEach((ln, i) => {
@@ -117,11 +129,12 @@ function planSVG(survey, P, terrain, cfg, Ad) {
     let nx = -(b[1] - a[1]) / len, ny = (b[0] - a[0]) / len;
     if ((mx + nx - cx) ** 2 + (my + ny - cy) ** 2 < (mx - cx) ** 2 + (my - cy) ** 2) { nx = -nx; ny = -ny; }
     if (ang > 90) ang -= 180; if (ang < -90) ang += 180;
+    if (len < 7) return;                                    // too short to letter on the plan: see the line schedule
     const fs = len < 14 ? 1.6 : 2.1;
     const o1 = 1.6, o2 = o1 + fs + 0.6;
-    const t1 = [mx + nx * o1, my + ny * o1], t2 = [mx + nx * o2, my + ny * o2];
+    const t1 = [mx + nx * o1, my + ny * o1], t2 = len < 14 ? t1 : [mx + nx * o2, my + ny * o2];
     // keep reading order: bearing nearer the line
-    s += `<text x="${t1[0]}" y="${t1[1]}" font-size="${fs}" text-anchor="middle" dominant-baseline="middle" transform="rotate(${ang.toFixed(2)} ${t1[0]} ${t1[1]})" fill="#000" stroke="#fff" stroke-width="0.7" paint-order="stroke">${fmtBearing(ln.gridBearing)}</text>`;
+    if (len >= 14) s += `<text x="${t1[0]}" y="${t1[1]}" font-size="${fs}" text-anchor="middle" dominant-baseline="middle" transform="rotate(${ang.toFixed(2)} ${t1[0]} ${t1[1]})" fill="#000" stroke="#fff" stroke-width="0.7" paint-order="stroke">${fmtBearing(ln.gridBearing)}</text>`;
     s += `<text x="${t2[0]}" y="${t2[1]}" font-size="${fs}" font-weight="700" text-anchor="middle" dominant-baseline="middle" transform="rotate(${ang.toFixed(2)} ${t2[0]} ${t2[1]})" fill="#000" stroke="#fff" stroke-width="0.7" paint-order="stroke">${fmtDist(ln.length, cfg.distUnit)}</text>`;
   });
 
@@ -133,11 +146,20 @@ function planSVG(survey, P, terrain, cfg, Ad) {
     s += `<text x="${p[0] + dx * 3.6}" y="${p[1] + dy * 3.6}" font-size="2.9" font-weight="700" text-anchor="middle" dominant-baseline="middle" fill="#c00000" stroke="#fff" stroke-width="0.8" paint-order="stroke">${esc(st.id)}</text>`;
   });
 
-  // Area label
+  // Area label: centred in the widest clear band of the parcel
+  const spans = y => { const xs = []; pp.forEach((p, i) => { const q = pp[(i + 1) % pp.length]; if ((p[1] > y) !== (q[1] > y)) xs.push(p[0] + (y - p[1]) * (q[0] - p[0]) / (q[1] - p[1])); });
+    xs.sort((m, n) => m - n); const o = []; for (let i = 0; i + 1 < xs.length; i += 2) o.push([xs[i], xs[i + 1]]); return o; };
+  const minY = Math.min(...pp.map(p => p[1])), maxY = Math.max(...pp.map(p => p[1]));
+  let lx = cx, ly = cy, best = -Infinity;
+  for (let y = minY; y <= maxY; y += (maxY - minY) / 80 || 1) {
+    let c = spans(y);
+    for (const dy of [-4.5, -2, 2, 4.5]) c = c.flatMap(u => spans(y + dy).map(v => [Math.max(u[0], v[0]), Math.min(u[1], v[1])]).filter(v => v[1] > v[0]));
+    for (const [l, r] of c) { const score = r - l - 0.1 * Math.abs(y - cy); if (score > best) { best = score; lx = (l + r) / 2; ly = y; } }
+  }
   const prim = cfg.primaryArea;
   s += `<g text-anchor="middle" stroke="#fff" stroke-width="0.9" paint-order="stroke">
-    <text x="${cx}" y="${cy - 1.2}" font-size="3.4" font-weight="700" fill="#1f4e79">AREA ${fmtArea(P.area, prim).toUpperCase()}</text>
-    <text x="${cx}" y="${cy + 3}" font-size="2.3" fill="#1f4e79">${fmtArea(P.area, 'sqm')} · ${fmtArea(P.area, 'sqft')}</text></g>`;
+    <text x="${lx}" y="${ly - 1.2}" font-size="3.4" font-weight="700" fill="#1f4e79">AREA ${fmtArea(P.area, prim).toUpperCase()}</text>
+    <text x="${lx}" y="${ly + 3}" font-size="2.3" fill="#1f4e79">${fmtArea(P.area, 'sqm')} · ${fmtArea(P.area, 'sqft')}</text></g>`;
   s += `</g>`;
 
   // Drawing frame + grid labels
@@ -178,7 +200,7 @@ function planSVG(survey, P, terrain, cfg, Ad) {
     <line x1="${lg.x + 2}" y1="${lg.y + 6.5}" x2="${lg.x + 9}" y2="${lg.y + 6.5}" stroke="#c00000" stroke-width="0.55"/><text x="${lg.x + 11}" y="${lg.y + 7.1}">${Ad?.corrected_ ? "Corrected boundary" : "Surveyed boundary"}</text>
     <circle cx="${lg.x + 5.5}" cy="${lg.y + 10.3}" r="0.9" fill="#fff" stroke="#c00000" stroke-width="0.35"/><text x="${lg.x + 11}" y="${lg.y + 10.9}">GNSS station (averaged)</text>
     <line x1="${lg.x + 2}" y1="${lg.y + 14}" x2="${lg.x + 9}" y2="${lg.y + 14}" stroke="#a0642b" stroke-width="0.3"/><text x="${lg.x + 11}" y="${lg.y + 14.6}">${terrain?.contours ? `Contour (${terrain.contours.interval} m, DEM)` : 'Contours not available'}</text>
-    <text x="${lg.x + 2}" y="${lg.y + 17.8}" font-size="1.5" fill="#334">Bearings: grid (WCB) · distances: ground</text></g>`;
+    <text x="${lg.x + 2}" y="${lg.y + 17.8}" font-size="1.5" fill="#334">Grid bearings, ground distances. Short lines: see schedule</text></g>`;
   if (Ad?.corrected_) s += `<g font-size="1.8"><rect x="${lg.x}" y="${lg.y - 6}" width="44" height="6" fill="#fff" stroke="#000" stroke-width="0.2"/>
     <line x1="${lg.x + 2}" y1="${lg.y - 3}" x2="${lg.x + 9}" y2="${lg.y - 3}" stroke="#6b7785" stroke-width="0.3" stroke-dasharray="1.2 0.8"/><text x="${lg.x + 11}" y="${lg.y - 2.4}">As measured (GPS only)</text></g>`;
 
@@ -247,9 +269,9 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
   const r95 = s => (s.acc || 0) * ACC_TO_SIGMA * SIGMA_TO_R95;
   const du = cfg.distUnit;
   const closure = survey.closure;
-  const medAcc = median(st.map(s => s.acc));
+  const medAcc = median((Ad ? Ad.raw : st).map(s => s.acc));
   const avgScatter = st.reduce((a, s) => a + (s.scatter || 0), 0) / st.length;
-  const totalReadings = st.reduce((a, s) => a + (s.n || 1), 0);
+  const totalReadings = st.reduce((a, s) => a + (s.added ? 0 : s.n || 1), 0);
   const weak = st.filter(s => s.weak).map(s => s.id);
   const dem = terrain?.stationElev;
 
@@ -266,18 +288,18 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
     const elev = dem ? fmtNum(dem[i], 1) : s.alt != null ? fmtNum(s.alt, 1) + '*' : '—';
     h += `<tr><td class="c b">${esc(s.id)}</td><td>${fmtLatLonDMS(s.lat, true)}<small>${s.lat.toFixed(7)}</small></td><td>${fmtLatLonDMS(s.lon, false)}<small>${s.lon.toFixed(7)}</small></td>
       <td class="r">${fmtNum(u.E, 2)}</td><td class="r">${fmtNum(u.N, 2)}</td><td class="r">${elev}</td><td class="r">${fmtAngle(P.angles[i])}</td>
-      <td class="r">${fmtNum(r95(s), 1)}${s.weak ? ' ⚠' : ''}</td><td class="r">${s.n || 1}</td></tr>`;
+      <td class="r">${fmtNum(r95(s), 1)}${s.weak ? ' ⚠' : ''}</td><td class="r">${s.added ? '—' : s.n || 1}</td></tr>`;
   });
   h += `</tbody><tfoot><tr><td colspan="6" class="r">Sum of interior angles</td><td class="r">${fmtAngle(P.angleSum)}</td><td colspan="2" class="l">theory ${fmtAngle(P.angleSumTheory)}</td></tr></tfoot></table>
   <p class="note">Elevations: ${dem ? 'from public digital elevation model (DEM) at each station' : '* GNSS-derived height (low accuracy, ±10 m or worse)'}. ±95% = horizontal position uncertainty at 95% confidence derived from device-reported accuracy.</p>`;
 
-  h += `<h3>2. Boundary line schedule</h3>
+  h += `<div class="${P.lines.length <= 36 ? 'keep' : ''}"><h3>2. Boundary line schedule</h3>
   <table class="tbl"><thead><tr><th>Line</th><th>Grid bearing (WCB)</th><th>True bearing</th><th>Ground distance (m)</th><th>Ground distance (ft)</th><th>Grid distance (m)</th></tr></thead><tbody>`;
   P.lines.forEach(l => {
     h += `<tr><td class="c b">${esc(l.from)}–${esc(l.to)}</td><td class="c">${fmtBearing(l.gridBearing)}</td><td class="c">${fmtBearing(l.bearing)}</td>
       <td class="r b">${fmtNum(l.length, 2)}</td><td class="r">${fmtNum(l.length / FT, 2)}</td><td class="r">${fmtNum(l.gridLength, 2)}</td></tr>`;
   });
-  h += `</tbody><tfoot><tr><td colspan="3" class="r">Perimeter</td><td class="r b">${fmtNum(P.perimeter, 2)}</td><td class="r">${fmtNum(P.perimeter / FT, 2)}</td><td></td></tr></tfoot></table>`;
+  h += `</tbody><tfoot><tr><td colspan="3" class="r">Perimeter</td><td class="r b">${fmtNum(P.perimeter, 2)}</td><td class="r">${fmtNum(P.perimeter / FT, 2)}</td><td></td></tr></tfoot></table></div>`;
 
   h += `<div class="two"><div><h3>3. Area statement</h3><table class="tbl"><tbody>`;
   ['sqm', 'ha', 'acre', 'sqft', 'sqyd', 'cent', 'gunta'].forEach(u => {
@@ -309,13 +331,24 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
     </tbody></table>
     <ul class="note" style="margin:6px 0 4px;padding-left:16px">${Ad.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>
     <table class="tbl"><thead><tr><th>Stn</th><th>Correction applied</th><th>Measured position (lat, long)</th><th>Moved (m)</th></tr></thead><tbody>
-      ${Ad.raw.map((r, i) => `<tr><td class="c b">${esc(r.id)}</td><td>${r.manual ? 'Positioned on satellite image' : r.offset?.dist > 0 ? `Offset ${fmtNum(r.offset.dist, 2)} m at ${fmtBearing(r.offset.bearing)} (${r.offset.method === 'compass' ? 'compass' : 'entered'})` : r.instant ? 'Instant mark' : 'GNSS average'}${Ad.tapes.length || survey.boundaryOffset ? ' + adjustment' : ''}</td>
+      ${Ad.raw.map((r, i) => `<tr><td class="c b">${esc(r.id)}</td><td>${r.added ? 'Added after survey, positioned on satellite image' : r.manual ? 'Positioned on satellite image' : r.offset?.dist > 0 ? `Offset ${fmtNum(r.offset.dist, 2)} m at ${fmtBearing(r.offset.bearing)} (${r.offset.method === 'compass' ? 'compass' : 'entered'})` : r.instant ? 'Instant mark' : 'GNSS average'}${Ad.tapes.length || survey.boundaryOffset ? ' + adjustment' : ''}</td>
         <td>${r.lat.toFixed(7)}, ${r.lon.toFixed(7)}</td><td class="r">${fmtNum(Ad.shifts[i], 2)}</td></tr>`).join('')}
     </tbody></table>
-    ${Ad.tapes.length ? `<table class="tbl" style="margin-top:6px"><thead><tr><th>Side</th><th>Measured (tape)</th><th>GPS only</th><th>Adjusted</th><th>Residual</th></tr></thead><tbody>
-      ${Ad.tapes.map(t => `<tr><td class="c b">${esc(t.line)}</td><td class="r">${fmtNum(t.measured, 2)}</td><td class="r">${fmtNum(t.gps, 2)}</td><td class="r b">${fmtNum(t.adjusted, 2)}</td><td class="r">${fmtNum(t.adjusted - t.measured, 3)}</td></tr>`).join('')}
-    </tbody></table>
-    <p class="note">Adjustment: weighted least squares (Gauss–Newton) of station coordinates, GNSS positions weighted by their uncertainty, measured lengths by ±(3 cm + 1:2000). Area uncertainty from the adjusted covariance matrix.</p>` : ''}`;
+`;
+    if (Ad.tapes.length) {
+      const t = Ad.tally, sgn = v => (v < 0 ? '−' : '+') + fmtNum(Math.abs(v), 2);
+      h += `<div class="${Ad.tapes.length <= 36 ? 'keep' : ''}"><h3>${sec++}. Tape measurements and tally</h3>
+      <table class="tbl"><thead><tr><th>Side</th><th>Tape (ft, in)</th><th>Tape (m)</th><th>GPS only (m)</th><th>Tape − GPS (m)</th><th>Adjusted (m)</th></tr></thead><tbody>
+      ${Ad.tapes.map(x => `<tr><td class="c b">${esc(x.line)}</td><td class="r">${fmtTape(x.measured)}</td><td class="r">${fmtNum(x.measured, 2)}</td><td class="r">${fmtNum(x.gps, 2)}</td><td class="r">${sgn(x.measured - x.gps)}</td><td class="r b">${fmtNum(x.adjusted, 2)}</td></tr>`).join('')}
+      </tbody></table>
+      ${t ? `<table class="tbl kv" style="margin-top:6px"><tbody>
+        <tr><td>Sides taped</td><td>${t.taped} of ${t.sides}${t.missing.length ? ` (not taped: ${t.missing.map(esc).join(', ')})` : ''}</td></tr>
+        <tr><td>Total of taped sides</td><td>${fmtTape(t.tapeSum)} (${fmtNum(t.tapeSum, 2)} m); GPS for the same sides ${fmtNum(t.gpsSum, 2)} m</td></tr>
+        ${t.complete ? `<tr><td>Gap at ${esc(Ad.raw[0].id)} before adjustment</td><td>${fmtTape(t.gap)} (${fmtNum(t.gap, 2)} m) · 1 : ${Math.round(t.tapeSum / Math.max(t.gap, 0.01)).toLocaleString()}</td></tr>` : ''}
+        <tr><td>Tally</td><td><b>${t.ok ? 'Tallied: every side equals its taped length and the boundary closes' : 'Not complete'}</b>${t.flagged.length ? `. Re-measure ${t.flagged.map(x => esc(x.line)).join(', ')} (tape and GPS differ a lot)` : ''}${t.unfit.length ? `. Lengths that contradict each other: ${t.unfit.map(esc).join(', ')}` : ''}</td></tr>
+      </tbody></table>` : ''}
+      <p class="note">The gap is found by laying the taped lengths along the GPS directions${t && !t.complete ? ', using GPS lengths for sides not taped' : ''}. Corners are then fitted by weighted least squares: GPS positions weighted by their uncertainty, taped lengths by ±(3 cm + 1:2000). Taped lengths fix the sides; the angles between them still come from GPS.</p></div>`;
+    }
   }
   if (terrain?.stats) {
     const t = terrain.stats;
@@ -328,7 +361,7 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
   }
 
   const n0 = sec;
-  h += `<h3>${n0}. Notes</h3><ol class="notes">
+  h += `<div class="keep"><h3>${n0}. Notes</h3><ol class="notes">
     <li>Coordinates are WGS 84 geographic, observed with the GNSS receiver of ${esc(deviceText(survey))} on ${fmtDate(surveySpan(survey).start)}. Grid coordinates are UTM Zone ${P.zone}${P.hemi} (scale factor at parcel ${P.scaleFactor.toFixed(6)}).</li>
     <li>Plan bearings are grid bearings (whole-circle, clockwise from grid north). True north is ${fmtAngle(Math.abs(P.convergence))} ${-P.convergence >= 0 ? 'east' : 'west'} of grid north at the parcel centre.</li>
     <li>Distances are ground (ellipsoidal) distances computed by Vincenty's inverse formula on the WGS 84 ellipsoid. Area is computed by the coordinate method on a transverse Mercator projection centred on the parcel (scale 1.0), equal to the ellipsoidal area.</li>
@@ -341,7 +374,7 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
 
   h += `<div class="cert"><div><span>Date of survey</span><b>${fmtDate(surveySpan(survey).start)}</b></div><div><span>Time of survey (IST, UTC+05:30)</span><b>${fmtSpanIST(survey)}</b></div></div>`;
   h += `<div class="foot">Generated by Land Survey (offline web app) · ${fmtDateTime(Date.now())} · Plan scale 1:${denom.toLocaleString()} when printed on A4 at 100%</div>`;
-  h += `</div>`;
+  h += `</div></div>`;
   return h;
 }
 

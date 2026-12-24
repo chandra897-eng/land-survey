@@ -8,7 +8,7 @@ import * as R from './report.js';
 import * as X from './export.js';
 import * as A from './adjust.js';
 
-const APP_VERSION = '1.2.2';
+const APP_VERSION = '1.3.0';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let cfg = S.settings();
@@ -26,6 +26,8 @@ function modal(html, buttons = [{ label: 'OK', value: true, cls: 'primary' }]) {
       `<button class="btn ${b.cls || ''} ${buttons.length % 2 && i === buttons.length - 1 ? 'span' : ''}" data-i="${i}">${esc(b.label)}</button>`).join('')}</div>`;
     $('modal').hidden = false;
     $('modalCard').querySelectorAll('[data-i]').forEach(btn => btn.onclick = () => {
+      const chk = buttons[+btn.dataset.i].check;
+      if (chk && !chk()) return;                 // keep the dialog open until the entry is valid
       $('modal').hidden = true; res(buttons[+btn.dataset.i].value);
     });
   });
@@ -238,12 +240,14 @@ let method = 'corner';
 function renderNew() {
   $('fSurveyor').value = cfg.surveyor || '';
   $('fPractice').checked = !!cfg.practice;
+  $('fTape').checked = !!cfg.tapeMode; $('fTapeRow').hidden = method === 'walk';
   document.querySelectorAll('#methodChoice .secs').forEach(e => e.textContent = cfg.cornerSeconds);
   ['fName', 'fClient', 'fSurveyNo', 'fLocation', 'fNotes'].forEach(id => $(id).value = '');
 }
 document.querySelectorAll('#methodChoice .opt').forEach(b => b.onclick = () => {
   method = b.dataset.v;
   document.querySelectorAll('#methodChoice .opt').forEach(o => o.classList.toggle('sel', o === b));
+  $('fTapeRow').hidden = method === 'walk';
 });
 $('btnStart').onclick = () => {
   const s = {
@@ -252,8 +256,9 @@ $('btnStart').onclick = () => {
     device: /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android phone' : 'Smartphone',
     project: { name: $('fName').value.trim(), client: $('fClient').value.trim(), surveyNo: $('fSurveyNo').value.trim(),
       location: $('fLocation').value.trim(), surveyor: $('fSurveyor').value.trim(), notes: $('fNotes').value.trim() },
-    stations: [], track: [], walkCorners: {},
+    stations: [], track: [], walkCorners: {}, tapes: {}, tapeMode: method !== 'walk' && $('fTape').checked,
   };
+  if (method !== 'walk' && cfg.tapeMode !== s.tapeMode) { cfg.tapeMode = s.tapeMode; S.saveSettings(cfg); }
   if (s.project.surveyor && !cfg.surveyor) { cfg.surveyor = s.project.surveyor; S.saveSettings(cfg); }
   S.saveSurvey(s);
   stack.pop(); // replace "new" with "survey"
@@ -357,6 +362,13 @@ function setActions(list) {
 }
 function guide(k, t, d) { $('stepK').textContent = k; $('stepT').textContent = t; $('stepD').innerHTML = d; }
 
+// Live area with the tapes so far; recomputed only when corners or tapes change.
+function liveParcel(s) {
+  const key = s.stations.length + JSON.stringify(s.tapes || {}) + s.stations[s.stations.length - 1].lat;
+  if (run.liveKey !== key) { run.liveKey = key; try { run.liveP = A.adjustSurvey(s).P; } catch { run.liveP = G.computeParcel(s.stations, parcelOpts(s)); } }
+  return run.liveP;
+}
+
 function updateGuide() {
   if (!run) return;
   const s = run.survey, f = GPS.lastFix(), st = s.stations, sim = GPS.simulator();
@@ -367,7 +379,7 @@ function updateGuide() {
   const accTxt = f ? `±${f.acc.toFixed(1)} m` : '—';
   const waited = (Date.now() - run.warmStart) / 1000;
   const acceptWeak = () => { run.accLimit = Math.max(cfg.maxAcc, Math.ceil(f.acc * 1.5)); run.goodStreak = 3; if (run.phase === 'warmup') run.phase = 'ready'; updateGuide(); };
-  const weakTxt = weak ? `<br><b style="color:var(--warn,#b26a00)">Weak GPS (±${Math.round(f.acc)} m).</b> Keep still for the full time at each corner. Afterwards, add tape-measured side lengths in <b>Corrections</b> for a much more accurate area.` : '';
+  const weakTxt = weak ? `<br><b style="color:var(--warn,#b26a00)">Weak GPS (±${Math.round(f.acc)} m).</b> Keep still for the full time at each corner. Measure the sides with a tape so the lengths are right.` : '';
   const offTxt = weakTxt + (run.pendingOffset ? `<br><b>Offset:</b> corner is ${R.fmtDist(run.pendingOffset.dist, cfg.distUnit)} away at ${G.fmtBearing(run.pendingOffset.bearing)} from where you stand.` : '');
   const nextId = stationLabel(st.length);
   $('recBox').hidden = !(run.phase === 'recording' || run.phase === 'closure-recording' || run.phase === 'walk-corner');
@@ -378,8 +390,10 @@ function updateGuide() {
   let live = '';
   if (s.method !== 'walk' && st.length) {
     if (f) live += `From ${st[st.length - 1].id}: <b>${G.quickDist(st[st.length - 1], f).toFixed(1)} m</b><br>`;
-    if (st.length >= 3) { const P = G.computeParcel(st, parcelOpts(run.survey)); live += `Area: <b>${R.fmtArea(P.area, cfg.primaryArea)}</b> (${st.length} corners)`; }
+    if (st.length >= 3) { const P = liveParcel(s); live += `Area: <b>${R.fmtArea(P.area, cfg.primaryArea)}</b> (${st.length} corners)`; }
     else live += `${st.length} corner${st.length > 1 ? 's' : ''} recorded`;
+    const tp = Object.values(s.tapes || {});
+    if (tp.length) live += `<br>Tape: <b>${R.fmtTape(tp.reduce((a, b) => a + b, 0), cfg.tapeUnit)}</b> (${tp.length} side${tp.length > 1 ? 's' : ''})`;
   } else if (s.method === 'walk' && s.track.length > 1) {
     const tr = s.track; let d = 0; for (let i = 1; i < tr.length; i++) d += G.quickDist({ lat: tr[i - 1][0], lon: tr[i - 1][1] }, { lat: tr[i][0], lon: tr[i][1] });
     live = `Walked <b>${R.fmtDist(d, cfg.distUnit)}</b><br>${tr.length} points`;
@@ -412,7 +426,7 @@ function updateGuide() {
     else {
       const d = f ? G.quickDist(st[st.length - 1], f) : 0;
       guide(`Corner ${nextId}`, `Walk to corner ${nextId}`,
-        `Follow the boundary to the next point where it <b>changes direction</b> and stand on it. You are <b>${d.toFixed(1)} m</b> from ${st[st.length - 1].id}. Accuracy: <b>${accTxt}</b>.` +
+        `Follow the boundary to the next point where it <b>changes direction</b> and stand on it.${s.tapeMode ? ` Tape the distance from ${st[st.length - 1].id} as you go.` : ''} You are <b>${d.toFixed(1)} m</b> from ${st[st.length - 1].id}. Accuracy: <b>${accTxt}</b>.` +
         (st.length >= 3 ? `<br>All corners done? Tap <b>Finish</b>.` : '') + offTxt +
         simNote(sim && sim.moving ? `Walking to the next corner… ${sim.distanceToTarget().toFixed(0)} m to go.` : sim ? 'Arrived — tap Record.' : ''));
     }
@@ -421,6 +435,7 @@ function updateGuide() {
         cls: 'primary big span', disabled: !usable, on: () => { if (!good) acceptWeak(); startRecording('station'); } },
       { id: 'now', label: 'Mark now', disabled: !usable, on: () => markNow() },
       { id: 'off', label: run.pendingOffset ? `Offset ${R.fmtDist(run.pendingOffset.dist, cfg.distUnit)} ✓` : 'Not on corner?', on: () => openOffset() },
+      ...(st.length >= 2 ? [tapeAction(st.length - 2)] : []),
       ...(st.length ? [{ id: 'undo', label: `Undo ${st[st.length - 1].id}`, on: undoStation }] : []),
       ...(st.length >= 3 ? [{ id: 'fin', label: 'Finish', cls: 'ok', on: () => { run.phase = 'closure-prompt'; run.pendingOffset = null; sim?.walkTo(0); updateGuide(); } }] : []),
       pauseBtn,
@@ -434,10 +449,11 @@ function updateGuide() {
   if (ph === 'closure-prompt') {
     const d = f ? G.quickDist(st[0], f) : 0;
     guide('Closure check (recommended)', `Return to corner ${st[0].id}`,
-      `Measuring the first corner again shows how far the GPS drifted during the survey. This check is printed on the survey report. You are <b>${d.toFixed(1)} m</b> from ${st[0].id}.` +
+      `Measuring the first corner again shows how far the GPS drifted during the survey. This check is printed on the survey report.${s.tapeMode ? ` Tape the last side, <b>${st[st.length - 1].id}–${st[0].id}</b>, too: it closes the tally.` : ''} You are <b>${d.toFixed(1)} m</b> from ${st[0].id}.` +
       simNote(sim && sim.moving ? `Walking back to A… ${sim.distanceToTarget().toFixed(0)} m to go.` : sim ? 'Arrived at A.' : ''));
     return setActions([
       { id: 'close', label: `Record ${st[0].id} again`, cls: 'primary big span', disabled: !usable, on: () => { if (!good) acceptWeak(); startRecording('closure'); } },
+      tapeAction(st.length - 1),
       { id: 'skip', label: 'Skip check', on: () => finishSurvey() },
       { id: 'more', label: 'Add more corners', on: () => { run.phase = 'ready'; sim?.walkTo(st.length); updateGuide(); } },
     ]);
@@ -491,11 +507,9 @@ function startRecording(kind) {
       if (navigator.vibrate) navigator.vibrate([60, 40, 60]);
       if (kind === 'station') {
         const id = stationLabel(s.stations.length);
-        s.stations.push({ id, ...res, ...(run.pendingOffset ? { offset: run.pendingOffset } : {}) });
-        run.pendingOffset = null;
-        S.saveSurvey(s); drawStations();
+        addStation({ id, ...res });
         toast(`Corner ${id} saved · ±${res.acc.toFixed(1)} m · ${res.n} readings${res.weak ? ' (weak)' : ''}`);
-        run.phase = 'ready'; sim?.next();
+        run.phase = 'ready'; sim?.next(); promptTape();
       } else if (kind === 'closure') {
         const A = s.stations[0], d = G.inverse(A.lat, A.lon, res.lat, res.lon).s;
         s.closure = { lat: res.lat, lon: res.lon, acc: res.acc, n: res.n, dist: d, samples: res.samples };
@@ -527,13 +541,86 @@ function markNow() {
   res.samples = pts.map(p => [+p.lat.toFixed(8), +p.lon.toFixed(8), p.acc, p.t]);
   res.instant = true;
   const id = stationLabel(s.stations.length);
-  s.stations.push({ id, ...res, ...(run.pendingOffset ? { offset: run.pendingOffset } : {}) });
-  run.pendingOffset = null;
-  S.saveSurvey(s); drawStations();
+  addStation({ id, ...res });
   if (navigator.vibrate) navigator.vibrate(60);
   toast(`Corner ${id} marked instantly · ±${res.acc.toFixed(1)} m · ${res.n} reading${res.n > 1 ? 's' : ''}`);
   GPS.simulator()?.next();
-  updateGuide();
+  updateGuide(); promptTape();
+}
+
+function addStation(st) {
+  const s = run.survey, n = s.stations.length;
+  if (n && s.tapes) delete s.tapes[n - 1];      // a closing side taped earlier no longer exists
+  s.stations.push({ ...st, ...(run.pendingOffset ? { offset: run.pendingOffset } : {}) });
+  run.pendingOffset = null;
+  S.saveSurvey(s); drawStations();
+}
+
+// ---- Tape measurements ----
+const sideName = (s, i) => `${s.stations[i].id}–${s.stations[(i + 1) % s.stations.length].id}`;
+function tapeAction(i) {
+  const s = run.survey, d = s.tapes?.[i];
+  return { id: 'tape', cls: 'span', label: d ? `Tape ${sideName(s, i)}: ${R.fmtTape(d, cfg.tapeUnit)} ✓` : `Enter tape length ${sideName(s, i)}`, on: () => editTape(s, i) };
+}
+const promptTape = () => { const s = run.survey; if (s.tapeMode && s.stations.length >= 2) return editTape(s, s.stations.length - 2, 'Later'); };
+async function editTape(s, i, cancelLabel = 'Cancel') {
+  const a = s.stations[i], b = s.stations[(i + 1) % s.stations.length];
+  const pa = A.stationCorrected(a), pb = A.stationCorrected(b);
+  const d = await askTape({ title: `Tape length ${a.id} to ${b.id}`, value: s.tapes?.[i], gps: G.inverse(pa.lat, pa.lon, pb.lat, pb.lon).s, limit: A.sideLimit(a, b), cancelLabel });
+  if (d == null) return false;
+  s.tapes = s.tapes || {};
+  if (d === 0) delete s.tapes[i]; else s.tapes[i] = d;
+  S.saveSurvey(s);
+  if (run && run.phase !== 'done') updateGuide();
+  return true;
+}
+
+// Reads a feet + inches (or metres) pair of inputs. Returns metres, 0 when empty, NaN when invalid.
+function readTape(big, small, unit) {
+  const v = x => { const t = String(x?.value ?? '').trim().replace(',', '.'); return t === '' ? 0 : Number(t); };
+  if ([big, small].some(x => x?.validity?.badInput)) return NaN;
+  const x = v(big), y = unit === 'ft' ? v(small) : 0;
+  return x < 0 || y < 0 ? NaN : +(unit === 'ft' ? (x + y / 12) * G.FT : x).toFixed(4);
+}
+// Tape dialog. Resolves to metres, 0 = remove, null = not entered.
+async function askTape({ title, value, gps, limit, cancelLabel = 'Cancel' }) {
+  let parts = 0, warned = null, result = null;
+  const unit = () => cfg.tapeUnit;
+  const fill = m => { const v = R.toFtIn(m || 0); $('tA').value = m ? (unit() === 'ft' ? v.ft : m.toFixed(2)) : ''; if ($('tB')) $('tB').value = m && unit() === 'ft' && v.inch ? v.inch : ''; };
+  const draw = m => {
+    const u = unit();
+    $('tIn').innerHTML = `<label>${u === 'ft' ? 'Feet' : 'Metres'}<input id="tA" type="number" inputmode="decimal" step="any" min="0"></label>` +
+      (u === 'ft' ? '<label>Inches<input id="tB" type="number" inputmode="decimal" step="any" min="0"></label>' : '');
+    $('modalCard').querySelectorAll('[data-u]').forEach(b => b.classList.toggle('primary', b.dataset.u === u));
+    $('tGps').textContent = `GPS says about ${R.fmtTape(gps, u)}.`;
+    $('tSum').textContent = parts ? `Added so far: ${R.fmtTape(parts, u)}. Enter the next piece.` : '';
+    fill(m);
+  };
+  const say = t => { $('tMsg').hidden = !t; $('tMsg').textContent = t || ''; };
+  const read = () => readTape($('tA'), $('tB'), unit());
+  const check = () => {
+    const d = read(), tot = +(parts + d).toFixed(4);
+    if (!(d >= 0) || !(tot > 0)) { say('Enter the measured length.'); return false; }
+    if (Math.abs(tot - gps) > limit && warned !== tot) {
+      warned = tot;
+      say(`You entered ${R.fmtTape(tot, unit())}, but GPS says about ${R.fmtTape(gps, unit())}. Check the tape and the number. If it is right, tap Save again.`);
+      return false;
+    }
+    result = tot; return true;
+  };
+  const p = modal(`<h3>${esc(title)}</h3>
+    <div class="row gap"><button class="btn sm" type="button" data-u="ft">Feet + inches</button><button class="btn sm" type="button" data-u="m">Metres</button></div>
+    <div class="grid2" id="tIn"></div>
+    <p id="tSum" class="hint"></p>
+    <button class="btn sm wide" type="button" id="tMore">+ Side longer than the tape? Add another piece</button>
+    <p class="hint"><span id="tGps"></span> Hold the tape tight and level.</p>
+    <div class="warnbox" id="tMsg" hidden></div>`,
+    [{ label: cancelLabel, value: null }, ...(value ? [{ label: 'Remove', value: 0, cls: 'danger' }] : []), { label: 'Save', value: 'save', cls: 'primary', check }]);
+  draw(value);
+  $('modalCard').querySelectorAll('[data-u]').forEach(b => b.onclick = () => { const m = read(); cfg.tapeUnit = b.dataset.u; S.saveSettings(cfg); draw(m > 0 ? m : 0); });
+  $('tMore').onclick = () => { const d = read(); if (!(d > 0)) return say('Enter the first piece, then tap this.'); parts = +(parts + d).toFixed(4); say(''); draw(0); $('tA').focus(); };
+  const v = await p;
+  return v === 'save' ? result : v;
 }
 
 // Compass (iPhone needs a permission tap). Calls back with magnetic heading in degrees.
@@ -589,6 +676,8 @@ async function openOffset() {
 async function undoStation() {
   const s = run.survey, last = s.stations[s.stations.length - 1];
   if (!await confirmBox(`Remove corner ${last.id}?`, 'The last recorded corner will be deleted so you can record it again.', 'Remove', 'danger')) return;
+  const n = s.stations.length;
+  if (s.tapes) { delete s.tapes[n - 1]; delete s.tapes[n - 2]; }
   s.stations.pop(); S.saveSurvey(s); drawStations();
   GPS.simulator()?.walkTo(s.stations.length);
   updateGuide();
@@ -640,6 +729,11 @@ async function finishSurvey() {
     s.stations = simplifyWalk(s);
   }
   if (s.stations.length < 3) return toast('At least 3 corners are needed.');
+  if (s.tapeMode && !s.tapes?.[s.stations.length - 1]) {
+    run.phase = 'closure-prompt'; updateGuide();
+    await editTape(s, s.stations.length - 1, 'Skip');
+    if (!run || run.survey !== s) return;
+  }
   s.status = 'complete'; s.completed = Date.now();
   S.saveSurvey(s);
   endRun();
@@ -660,6 +754,20 @@ async function loadTerrain(sc) {
   terrainCache.set(key, t);
   return t;
 }
+function tallyBox(t, s) {
+  if (!t) return '<div class="warnbox" style="margin-top:0">No tape lengths entered yet. The area is from GPS only.</div>';
+  const f = m => R.fmtTape(m, cfg.tapeUnit), diff = t.tapeSum - t.gpsSum;
+  const rows = `<table class="mini"><tbody>
+    <tr><td>Sides taped</td><td class="r"><b>${t.taped} of ${t.sides}</b></td></tr>
+    <tr><td>Tape total</td><td class="r"><b>${f(t.tapeSum)}</b></td></tr>
+    <tr><td>GPS total, same sides</td><td class="r">${f(t.gpsSum)} (${diff >= 0 ? '+' : '−'}${f(diff)})</td></tr>
+    ${t.complete ? `<tr><td>Gap back at ${esc(s.stations[0].id)} before adjusting</td><td class="r">${f(t.gap)}</td></tr><tr><td>Gap after adjusting</td><td class="r"><b>0</b></td></tr>` : ''}</tbody></table>`;
+  const list = a => a.map(esc).join(', ');
+  if (t.ok) return `<div class="okbox" style="margin-top:0"><b>Tallied ✓</b> All sides match your tape and the boundary closes at ${esc(s.stations[0].id)}.</div>${rows}`;
+  return `<div class="warnbox" style="margin-top:0"><b>Not tallied yet.</b>${t.missing.length ? `<br>Still to tape: <b>${list(t.missing)}</b>.` : ''}` +
+    (t.flagged.length ? `<br>Measure again, tape and GPS differ a lot: ${t.flagged.map(x => `<b>${esc(x.line)}</b> (tape ${f(x.measured)}, GPS ${f(x.gps)})`).join(', ')}.` : '') +
+    (t.unfit.length ? `<br>These lengths cannot all be true together: <b>${list(t.unfit)}</b>.` : '') + `</div>${rows}`;
+}
 function renderResult(id, keepView = false) {
   const s = S.getSurvey(id);
   if (!s) { stack.pop(); return render(); }
@@ -677,7 +785,7 @@ function renderResult(id, keepView = false) {
     const mk = L.marker([p.lat, p.lon], { draggable: dragMode, autoPan: true,
       icon: L.divIcon({ className: '', html: `<div class="stn-label ${dragMode ? 'drag' : ''}">${esc(p.id)}</div>`, iconSize: null, iconAnchor: [9, 10] }) }).addTo(lg);
     if (dragMode) mk.on('dragend', e => {
-      const q = e.target.getLatLng();
+      const q = e.target.getLatLng(); readForm();
       s.stations[i].manual = { lat: q.lat, lon: q.lng };
       S.saveSurvey(s); renderResult(id, true); toast(`Corner ${p.id} moved — corrected area updated`);
     });
@@ -706,9 +814,13 @@ function renderResult(id, keepView = false) {
     </div><ul class="corr-notes">${Ad.notes.map(n => `<li>${esc(n)}</li>`).join('')}</ul>` : '';
 
   const ft = cfg.distUnit === 'ft', uf = ft ? 1 / G.FT : 1, ul = ft ? 'ft' : 'm';
-  const tapes = s.tapes || {};
+  const tapes = s.tapes || {}, tu = cfg.tapeUnit;
+  const tapeIn = (k, d) => {
+    const v = d ? R.toFtIn(d) : null, f = (part, val, ph) => `<input class="tape" data-i="${k}" data-p="${part}" type="number" inputmode="decimal" step="any" min="0" value="${val}" placeholder="${ph}" aria-label="${ph}">`;
+    return `<span class="tape-in">${tu === 'ft' ? f('a', v ? v.ft : '', 'ft') + f('b', v && v.inch ? v.inch : '', 'in') : f('a', d ? d.toFixed(2) : '', 'm')}</span>`;
+  };
   const corrRows = s.stations.map((x, i) => {
-    const what = x.manual ? 'Placed on map' : x.offset?.dist > 0 ? `Offset ${R.fmtDist(x.offset.dist, cfg.distUnit)} @ ${Math.round(x.offset.bearing)}°` : x.instant ? 'Marked instantly' : '—';
+    const what = x.added ? 'Added after survey' : x.manual ? 'Placed on map' : x.offset?.dist > 0 ? `Offset ${R.fmtDist(x.offset.dist, cfg.distUnit)} @ ${Math.round(x.offset.bearing)}°` : x.instant ? 'Marked instantly' : '—';
     return `<tr><td><b>${esc(x.id)}</b></td><td>${what}</td><td class="r">${corr ? Ad.shifts[i].toFixed(2) + ' m' : '—'}</td><td class="r"><button class="btn sm" data-edit="${i}">Edit</button></td></tr>`;
   }).join('');
 
@@ -722,11 +834,32 @@ function renderResult(id, keepView = false) {
     ${notes}
     <div class="btn-grid mt"><button class="btn primary big span" id="rReport">View survey report (PDF)</button></div>
 
-    <h2 class="sec">Corrections</h2>
+    <h2 class="sec">Tape measurements and tally</h2>
     <div class="card corr">
-      <p class="hint" style="margin-top:0">Improve the GPS result with what you know on the ground. The report shows both the measured and the corrected survey.</p>
+      ${tallyBox(Ad.tally, s)}
+      <p class="hint">Enter or change any side, then tap <b>Update tally</b>. The corners move so that each side has exactly your tape length and the boundary closes.</p>
+      <div class="row gap"><button class="btn sm ${tu === 'ft' ? 'primary' : ''}" data-tu="ft">Feet + inches</button><button class="btn sm ${tu === 'm' ? 'primary' : ''}" data-tu="m">Metres</button></div>
+      <table class="mini tapes"><thead><tr><th>Side</th><th class="r">GPS</th><th class="r">Tape ${tu === 'ft' ? '(ft, in)' : '(m)'}</th></tr></thead><tbody>
+        ${Praw.lines.map((l, i) => `<tr class="${Ad.tally?.flagged.some(f => f.i === i) ? 'bad' : ''}"><td><b>${esc(l.from)}–${esc(l.to)}</b></td><td class="r">${R.fmtTape(l.length, tu)}</td><td class="r">${tapeIn(i, tapes[i])}</td></tr>`).join('')}
+      </tbody></table>
+      <b class="mt" style="display:block;font-size:14px">Cross measurements (optional)</b>
+      <p class="hint">Side lengths alone do not fix the angles between them. A tape across the plot, between two corners that are not neighbours, improves the area most.</p>
+      <table class="mini tapes"><tbody>
+        ${Object.entries(tapes).filter(([k]) => k.startsWith('d')).map(([k, d]) => { const [a, b] = k.slice(1).split('-').map(Number);
+          return `<tr><td><b>${esc(s.stations[a]?.id)}–${esc(s.stations[b]?.id)}</b></td><td class="r">${tapeIn(k, d)}</td><td class="r"><button class="btn sm" data-deldiag="${k}">✕</button></td></tr>`; }).join('')}
+      </tbody></table>
+      ${s.stations.length >= 4 ? `<div class="row gap" style="margin-top:6px">
+        <select id="rDa">${s.stations.map((x, i) => `<option value="${i}">${esc(x.id)}</option>`).join('')}</select> to
+        <select id="rDb">${s.stations.map((x, i) => `<option value="${i}" ${i === 2 ? 'selected' : ''}>${esc(x.id)}</option>`).join('')}</select>
+        <button class="btn sm" id="rDadd" type="button">Enter length</button></div>` : ''}
+      <button class="btn primary wide mt" data-apply>Update tally</button>
+    </div>
+
+    <h2 class="sec">Adjust the corner points</h2>
+    <div class="card corr">
+      <p class="hint" style="margin-top:0">The report shows both the measured and the corrected survey.</p>
       <b>1. Corners</b>
-      <p class="hint">Line a corner up with a boundary stone on the satellite image, or enter how far you stood from it.</p>
+      <p class="hint">Drag a corner onto a boundary mark on the satellite image. Tap <b>Edit</b> to enter an offset, add a corner you missed, or delete one.</p>
       <button class="btn wide ${dragMode ? 'primary' : ''}" id="rDrag">${dragMode ? '✓ Done moving corners' : '✥ Drag corners on the map'}</button>
       <table class="mini" style="margin-top:10px"><thead><tr><th>Stn</th><th>Correction</th><th class="r">Moved</th><th></th></tr></thead><tbody>${corrRows}</tbody></table>
 
@@ -738,24 +871,7 @@ function renderResult(id, keepView = false) {
         <span>${ul}</span>
       </div>
 
-      <b class="mt" style="display:block">3. Measured side lengths (tape / documents)</b>
-      <p class="hint">Enter any sides you measured with a tape (or know from records). A least-squares adjustment fits the corners to them, combined with the GPS positions. <b>Tip:</b> sides alone still let a 4+ corner shape lean — add one diagonal per extra corner (A–C for 4 corners) for the best result.</p>
-      <table class="mini"><thead><tr><th>Side</th><th class="r">GPS</th><th class="r">Measured (${ul})</th></tr></thead><tbody>
-        ${Praw.lines.map((l, i) => `<tr><td><b>${esc(l.from)}–${esc(l.to)}</b></td><td class="r">${(l.length * uf).toFixed(2)}</td>
-          <td class="r"><input class="tape" data-i="${i}" type="number" inputmode="decimal" step="0.01" min="0" value="${tapes[i] ? (tapes[i] * uf).toFixed(2) : ''}" placeholder="—"></td></tr>`).join('')}
-      </tbody></table>
-      <b class="mt" style="display:block;font-size:14px">Diagonals (optional, makes the shape rigid)</b>
-      <table class="mini"><tbody>
-        ${Object.entries(tapes).filter(([k]) => k.startsWith('d')).map(([k, d]) => { const [a, b] = k.slice(1).split('-').map(Number);
-          return `<tr><td><b>${esc(s.stations[a]?.id)}–${esc(s.stations[b]?.id)}</b></td><td class="r"><input class="tape" data-i="${k}" type="number" inputmode="decimal" step="0.01" min="0" value="${(d * uf).toFixed(2)}"></td><td class="r"><button class="btn sm" data-deldiag="${k}">✕</button></td></tr>`; }).join('')}
-      </tbody></table>
-      ${s.stations.length >= 4 ? `<div class="row gap" style="margin-top:6px">
-        <select id="rDa">${s.stations.map((x, i) => `<option value="${i}">${esc(x.id)}</option>`).join('')}</select> to
-        <select id="rDb">${s.stations.map((x, i) => `<option value="${i}" ${i === 2 ? 'selected' : ''}>${esc(x.id)}</option>`).join('')}</select>
-        <input id="rDd" type="number" inputmode="decimal" step="0.01" min="0" placeholder="${ul}" style="max-width:90px">
-        <button class="btn sm" id="rDadd" type="button">Add</button></div>` : ''}
-      ${Ad.tapes.length ? `<p class="hint">After adjustment: ${Ad.tapes.map(t => `${t.line} ${(t.adjusted * uf).toFixed(2)} ${ul} (GPS was ${(t.gps * uf).toFixed(2)})`).join(' · ')}</p>` : ''}
-      <div class="btn-grid mt"><button class="btn primary" id="rApply">Apply corrections</button><button class="btn" id="rReset" ${corr ? '' : 'disabled'}>Reset all</button></div>
+      <div class="btn-grid mt"><button class="btn primary" data-apply>Apply corrections</button><button class="btn" id="rReset" ${corr ? '' : 'disabled'}>Reset all</button></div>
     </div>
 
     <h2 class="sec">Boundary lines ${corr ? '(corrected)' : ''}</h2>
@@ -776,43 +892,66 @@ function renderResult(id, keepView = false) {
     </div>
     <h2 class="sec">Manage</h2>
     <div class="btn-grid"><button class="btn" id="rEdit">Edit details</button><button class="btn danger" id="rDel">Delete survey</button></div>`;
-  $('rReport').onclick = () => show('report', { data: s.id });
+  $('rReport').onclick = () => { if (!readForm()) return; S.saveSurvey(s); show('report', { data: s.id }); };
   $('rEdit').onclick = () => editDetails(s);
-  $('rDrag').onclick = () => { dragMode = !dragMode; renderResult(id, true); if (dragMode) { toast('Drag a corner label to the exact boundary mark'); $('mapResult').scrollIntoView({ behavior: 'smooth' }); } };
+  $('rDrag').onclick = () => { if (!readForm()) return; S.saveSurvey(s); dragMode = !dragMode; renderResult(id, true); if (dragMode) { toast('Drag a corner label to the exact boundary mark'); $('mapResult').scrollIntoView({ behavior: 'smooth' }); } };
   $('resultBody').querySelectorAll('[data-edit]').forEach(b => b.onclick = async () => {
-    const st = s.stations[+b.dataset.edit];
-    const r = await askOffset(st.offset || {}, { compass: false, title: `Corner ${st.id}: offset from where GPS was recorded` });
-    if (!r) return;
-    if (r.remove) delete st.offset; else { st.offset = r; delete st.manual; }
-    S.saveSurvey(s); renderResult(id, true); toast('Corrected area updated');
+    if (!readForm()) return;
+    const i = +b.dataset.edit, st = s.stations[i], nx = s.stations[(i + 1) % s.stations.length];
+    const act = await modal(`<h3>Corner ${esc(st.id)}</h3><p>Deleting or adding a corner also clears the tape length of the side it changes. Measure that side again.</p>`,
+      [{ label: `Add corner after ${st.id}`, value: 'add' }, { label: 'Enter offset', value: 'offset' }, { label: `Delete ${st.id}`, value: 'del', cls: 'danger' }, { label: 'Cancel', value: null }]);
+    if (act === 'add') {
+      const k = A.insertStation(s, i); dragMode = true;
+      S.saveSurvey(s); renderResult(id, true); toast(`Corner ${s.stations[k].id} added between ${st.id} and ${nx.id}. Drag it into place.`, 4500);
+      $('mapResult').scrollIntoView({ behavior: 'smooth' });
+    } else if (act === 'del') {
+      if (s.stations.length <= 3) return toast('At least 3 corners are needed.');
+      if (!await confirmBox(`Delete corner ${esc(st.id)}?`, 'Its GPS readings are removed from this survey. This cannot be undone.', 'Delete', 'danger')) return;
+      A.deleteStation(s, i); S.saveSurvey(s); renderResult(id, true); toast(`Corner ${st.id} deleted`);
+    } else if (act === 'offset') {
+      const r = await askOffset(st.offset || {}, { compass: false, title: `Corner ${st.id}: offset from where GPS was recorded` });
+      if (!r) return;
+      if (r.remove) delete st.offset; else { st.offset = r; delete st.manual; }
+      S.saveSurvey(s); renderResult(id, true); toast('Corrected area updated');
+    }
   });
-  if (s.stations.some(x => x.manual)) {
+  if (s.stations.some(x => x.manual && !x.added)) {
     $('rDrag').insertAdjacentHTML('afterend', '<button class="btn wide" id="rClearMan" style="margin-top:8px">Undo map placements</button>');
-    $('rClearMan').onclick = () => { s.stations.forEach(x => delete x.manual); S.saveSurvey(s); renderResult(id, true); };
+    $('rClearMan').onclick = () => { s.stations.forEach(x => { if (!x.added) delete x.manual; }); S.saveSurvey(s); renderResult(id, true); };
   }
-  const addDiag = () => {
-    const a = +$('rDa').value, b = +$('rDb').value, d = parseFloat($('rDd').value);
-    const n = s.stations.length;
-    if (a === b || (a + 1) % n === b || (b + 1) % n === a) { toast('Pick two corners that are not next to each other.'); return false; }
-    if (!(d > 0)) { toast('Enter the measured diagonal length.'); return false; }
-    s.tapes = s.tapes || {}; s.tapes[`d${Math.min(a, b)}-${Math.max(a, b)}`] = +(d / uf).toFixed(3); return true;
+  // Copies tape and boundary entries from the screen into the survey. False when an entry is not a number.
+  const readForm = () => {
+    const boEl = $('rBo');
+    if (boEl.value !== boEl.defaultValue || +$('rBoSide').value !== ((s.boundaryOffset || 0) < 0 ? -1 : 1)) {
+      const v = parseFloat(boEl.value); s.boundaryOffset = v > 0 ? +(v / uf * +$('rBoSide').value).toFixed(3) : 0;
+    }
+    const t = { ...tapes };
+    for (const a of $('resultBody').querySelectorAll('input.tape[data-p="a"]')) {
+      const k = a.dataset.i, b = a.parentElement.querySelector('[data-p="b"]');
+      if (a.value === a.defaultValue && (!b || b.value === b.defaultValue) && !a.validity.badInput && !b?.validity.badInput) continue;   // untouched: keep the exact stored value
+      const d = readTape(a, b, tu);
+      if (!(d >= 0)) { toast('One of the tape lengths is not a number.'); a.focus(); return false; }
+      if (d > 0) t[k] = d; else delete t[k];
+    }
+    s.tapes = t; return true;
   };
-  if ($('rDadd')) $('rDadd').onclick = () => { if (addDiag()) $('rApply').click(); };
-  $('resultBody').querySelectorAll('[data-deldiag]').forEach(b => b.onclick = () => { delete s.tapes[b.dataset.deldiag]; S.saveSurvey(s); renderResult(id, true); });
-  $('rApply').onclick = () => {
-    const v = parseFloat($('rBo').value);
-    s.boundaryOffset = v > 0 ? +(v / uf * +$('rBoSide').value).toFixed(3) : 0;
-    const t = {};
-    const shown = new Set([...$('resultBody').querySelectorAll('input.tape')].map(i => i.dataset.i));
-    Object.entries(s.tapes || {}).forEach(([k, d]) => { if (!shown.has(k)) t[k] = d; });   // just-added diagonal
-    $('resultBody').querySelectorAll('input.tape').forEach(inp => { const d = parseFloat(inp.value); if (d > 0) t[inp.dataset.i] = +(d / uf).toFixed(3); });
-    s.tapes = t;
-    try { A.adjustSurvey(s); } catch (e) { return toast('Could not apply: ' + e.message); }
-    S.saveSurvey(s); renderResult(id, true); toast('Corrections applied');
+  const apply = msg => { if (!readForm()) return; try { A.adjustSurvey(s); } catch (e) { return toast('Could not apply: ' + e.message); } S.saveSurvey(s); renderResult(id, true); if (msg) toast(msg); };
+  $('resultBody').querySelectorAll('[data-apply]').forEach(b => b.onclick = () => apply('Area and tally updated'));
+  $('resultBody').querySelectorAll('[data-tu]').forEach(b => b.onclick = () => { if (!readForm()) return; cfg.tapeUnit = b.dataset.tu; S.saveSettings(cfg); S.saveSurvey(s); renderResult(id, true); });
+  if ($('rDadd')) $('rDadd').onclick = async () => {
+    const a = +$('rDa').value, b = +$('rDb').value, n = s.stations.length;
+    if (a === b || (a + 1) % n === b || (b + 1) % n === a) return toast('Pick two corners that are not next to each other.');
+    if (!readForm()) return;
+    const k = `d${Math.min(a, b)}-${Math.max(a, b)}`, A0 = Ad.corrected[a], B0 = Ad.corrected[b];
+    const d = await askTape({ title: `Tape length ${s.stations[a].id} to ${s.stations[b].id}`, value: s.tapes[k], gps: G.inverse(A0.lat, A0.lon, B0.lat, B0.lon).s, limit: A.sideLimit(s.stations[a], s.stations[b]) });
+    if (d == null) return;
+    if (d === 0) delete s.tapes[k]; else s.tapes[k] = d;
+    S.saveSurvey(s); renderResult(id, true); toast('Area and tally updated');
   };
+  $('resultBody').querySelectorAll('[data-deldiag]').forEach(b => b.onclick = () => { if (!readForm()) return; delete s.tapes[b.dataset.deldiag]; S.saveSurvey(s); renderResult(id, true); });
   $('rReset').onclick = async () => {
-    if (!await confirmBox('Reset corrections?', 'All offsets, map placements, the boundary offset and measured lengths will be removed. The GPS measurements stay.', 'Reset', 'danger')) return;
-    s.stations.forEach(x => { delete x.manual; delete x.offset; }); s.boundaryOffset = 0; s.tapes = {};
+    if (!await confirmBox('Reset corrections?', 'All offsets, map placements, the boundary offset and <b>all tape lengths</b> will be removed. The GPS measurements stay, and so do corners you added or deleted.', 'Reset', 'danger')) return;
+    s.stations.forEach(x => { if (!x.added) delete x.manual; delete x.offset; }); s.boundaryOffset = 0; s.tapes = {};
     S.saveSurvey(s); renderResult(id, true);
   };
   $('rDel').onclick = async () => {

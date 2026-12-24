@@ -125,6 +125,10 @@ label.check input { width: 22px; height: 22px; margin: 0; }
 .corr-notes { margin: 10px 0 0; padding-left: 18px; font-size: 13px; color: var(--muted); }
 .card.corr select { padding: 10px; border: 1px solid var(--line); border-radius: 10px; background: #fff; font-size: 15px; }
 .card.corr input.tape { width: 90px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; text-align: right; font-size: 15px; }
+.tape-in { display: inline-flex; gap: 4px; }
+.card.corr .tape-in input.tape { width: 62px; }
+table.tapes td { vertical-align: middle; }
+table.tapes tr.bad td { background: #fff0d6; }
 .stn-label.drag { background: #ffd400; color: #000; border-color: #000; padding: 3px 8px; font-size: 14px; cursor: grab; }
 
 /* Result */
@@ -191,7 +195,9 @@ ol.notes { font-size: 9px; line-height: 1.45; padding-left: 16px; margin: 4px 0;
   .report { padding: 0; background: #fff; display: block; }
   .page { box-shadow: none; max-width: none; width: auto; }
   .plan-page { padding: 0; break-after: page; page-break-after: always; }
-  .plan-svg { width: 186mm; height: 272mm; }
+  .plan-svg { width: 172mm; height: 240mm; margin: 0 auto; }
+  .keep, .two { break-inside: avoid; page-break-inside: avoid; }
+  .sched h3 { break-after: avoid; }
   .sched { padding: 0; overflow: visible; }
   .tbl { font-size: 8.5px; } .tbl th { font-size: 7.5px; }
   .two { grid-template-columns: 1fr 1.25fr; }

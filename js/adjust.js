@@ -8,6 +8,9 @@ export const MANUAL_SIGMA = 2.0;          // m, placing a corner on satellite im
 export const COMPASS_SIGMA_DEG = 6;       // phone compass direction uncertainty
 export const tapeSigma = d => 0.03 + d / 2000;   // m, tape/known length: 3 cm + 1:2000
 
+// Largest believable difference (m) between a taped side and its GPS length before we ask for a re-check.
+export const sideLimit = (a, b) => Math.max(3, 0.67 * Math.hypot(a.acc || 0, b.acc || 0) * G.ACC_TO_SIGMA);
+
 export const parcelOpts = s => s.method === 'walk' ? { corrLen: 25 } : {};
 
 // Station position after its own correction (manual placement wins over offset).
@@ -53,15 +56,22 @@ function cholSolve(L, b) {
   return x;
 }
 
-// Gauss–Newton least squares: unknowns are station plane coordinates.
+// Gauss–Newton with step halving. Tape weights are tightened in stages (continuation) so that short sides and
+// weak GPS cannot throw the solution off before the shape has settled. Unknowns are station plane coordinates.
 // Observations: each station's (x, y) with its sigma; each taped side length with tapeSigma.
 export function leastSquares(xy0, sigmas, tapes) {
   const n = xy0.length, m = 2 * n;
   const X = new Float64Array(m);
   xy0.forEach((p, i) => { X[2 * i] = p.x; X[2 * i + 1] = p.y; });
-  let N, L;
-  for (let iter = 0; iter < 15; iter++) {
-    N = Array.from({ length: m }, () => new Float64Array(m));
+  let L;
+  const cost = (Y, relax) => {
+    let c = 0;
+    xy0.forEach((p, i) => { c += ((p.x - Y[2 * i]) ** 2 + (p.y - Y[2 * i + 1]) ** 2) / sigmas[i] ** 2; });
+    tapes.forEach(({ a, b, d }) => { c += ((d - Math.hypot(Y[2 * a] - Y[2 * b], Y[2 * a + 1] - Y[2 * b + 1])) / (tapeSigma(d) * relax)) ** 2; });
+    return c;
+  };
+  for (const relax of tapes.length ? [100, 30, 10, 3, 1] : [1]) for (let iter = 0; iter < 60; iter++) {
+    const N = Array.from({ length: m }, () => new Float64Array(m));
     const u = new Float64Array(m);
     xy0.forEach((p, i) => {
       const w = 1 / sigmas[i] ** 2;
@@ -71,14 +81,16 @@ export function leastSquares(xy0, sigmas, tapes) {
     tapes.forEach(({ a: j, b: k, d }) => {
       const dx = X[2 * j] - X[2 * k], dy = X[2 * j + 1] - X[2 * k + 1], D = Math.hypot(dx, dy) || 1e-9;
       const a = [dx / D, dy / D, -dx / D, -dy / D], idx = [2 * j, 2 * j + 1, 2 * k, 2 * k + 1];
-      const w = 1 / tapeSigma(d) ** 2, r = d - D;
+      const w = 1 / (tapeSigma(d) * relax) ** 2, r = d - D;
       for (let p = 0; p < 4; p++) { u[idx[p]] += w * a[p] * r; for (let q = 0; q < 4; q++) N[idx[p]][idx[q]] += w * a[p] * a[q]; }
     });
     L = cholesky(N);
-    const dX = cholSolve(L, u);
+    const dX = cholSolve(L, u), c0 = cost(X, relax);
+    let f = 1, Y;
+    for (;; f /= 2) { Y = X.map((v, t) => v + f * dX[t]); if (cost(Y, relax) <= c0 || f < 1e-4) break; }
     let mx = 0;
-    for (let t = 0; t < m; t++) { X[t] += dX[t]; mx = Math.max(mx, Math.abs(dX[t])); }
-    if (mx < 1e-6) break;
+    for (let t = 0; t < m; t++) { mx = Math.max(mx, Math.abs(Y[t] - X[t])); X[t] = Y[t]; }
+    if (mx < (relax > 1 ? 1e-3 : 1e-6)) break;
   }
   const xy = Array.from({ length: n }, (_, i) => ({ x: X[2 * i], y: X[2 * i + 1] }));
   // Covariance = N⁻¹ (column by column)
@@ -116,7 +128,7 @@ export function adjustSurvey(s) {
   if (!raw || raw.length < 3) return null;
   const opts = parcelOpts(s);
   const Praw = G.computeParcel(raw, opts);
-  if (!hasCorrections(s)) return { raw, corrected: raw, Praw, P: Praw, corrected_: false, tapes: [], shifts: raw.map(() => 0), notes: [] };
+  if (!hasCorrections(s)) return { raw, corrected: raw, Praw, P: Praw, corrected_: false, tapes: [], tally: null, shifts: raw.map(() => 0), notes: [] };
 
   const plane = G.localPlane(raw);
   const step1 = raw.map(stationCorrected);
@@ -138,6 +150,20 @@ export function adjustSurvey(s) {
     const m = /^d(\d+)-(\d+)$/.exec(k);
     return m ? { key: k, a: +m[1], b: +m[2], d: +d, diag: true } : { key: k, a: +k, b: (+k + 1) % nSt, d: +d, i: +k, diag: false };
   }).filter(t => t.d > 0 && t.a < nSt && t.b < nSt && t.a !== t.b);
+  // Tally: walk the taped lengths along the GPS directions; the gap back at the start is the misclosure.
+  let tally = null;
+  if (tapeList.some(t => !t.diag)) {
+    const bySide = new Map(tapeList.filter(t => !t.diag).map(t => [t.i, t.d]));
+    let gx = 0, gy = 0, tapeSum = 0, gpsSum = 0; const missing = [], flagged = [];
+    for (let i = 0; i < nSt; i++) {
+      const p = xy[i], q = xy[(i + 1) % nSt], L = Math.hypot(q.x - p.x, q.y - p.y) || 1e-9, d = bySide.get(i);
+      const line = `${raw[i].id}–${raw[(i + 1) % nSt].id}`;
+      if (d == null) { missing.push(line); gx += q.x - p.x; gy += q.y - p.y; continue; }
+      gx += (q.x - p.x) * d / L; gy += (q.y - p.y) * d / L; tapeSum += d; gpsSum += L;
+      if (Math.abs(d - L) > sideLimit(raw[i], raw[(i + 1) % nSt])) flagged.push({ line, i, measured: d, gps: L });
+    }
+    tally = { sides: nSt, taped: bySide.size, missing, flagged, tapeSum, gpsSum, gap: Math.hypot(gx, gy), complete: !missing.length };
+  }
   let C = null;
   if (tapeList.length) {
     const r = leastSquares(xy, sig, tapeList);
@@ -153,12 +179,49 @@ export function adjustSurvey(s) {
   });
   const P = G.computeParcel(corrected, opts);
   if (C) P.sigmaArea = areaSigmaFromCov(xy, C);
-  else {
-    // sigma from corrected station sigmas (diagonal propagation already done in computeParcel via acc)
-  }
   const geod = (st, a, b) => G.inverse(st[a].lat, st[a].lon, st[b].lat, st[b].lon).s;
   const tapes = tapeList.map(t => ({ line: `${raw[t.a].id}–${raw[t.b].id}${t.diag ? ' (diagonal)' : ''}`, key: t.key, diag: t.diag, measured: t.d,
     gps: t.diag ? geod(raw, t.a, t.b) : Praw.lines[t.i].length, adjusted: t.diag ? geod(corrected, t.a, t.b) : P.lines[t.i].length }));
+  if (tally) {
+    // A length that cannot be fitted means the taped sides (or diagonals) contradict each other.
+    tally.unfit = tapes.filter(t => Math.abs(t.adjusted - t.measured) > 3 * tapeSigma(t.measured)).map(t => t.line);
+    tally.ok = tally.complete && !tally.flagged.length && !tally.unfit.length;
+  }
   const shifts = raw.map((st, i) => G.inverse(st.lat, st.lon, corrected[i].lat, corrected[i].lon).s);
-  return { raw, corrected, Praw, P, corrected_: true, tapes, shifts, notes };
+  return { raw, corrected, Praw, P, corrected_: true, tapes, tally, shifts, notes };
+}
+
+// ---- Editing corners after the survey. Tape lengths are keyed by corner index, so they are re-keyed here. ----
+const DIAG = /^d(\d+)-(\d+)$/;
+function rekey(tapes, n, side, idx) {
+  const out = {};
+  for (const [k, d] of Object.entries(tapes || {})) {
+    const m = DIAG.exec(k);
+    if (!m) { const j = side(+k); if (j != null) out[j] = d; continue; }
+    const a = idx(+m[1]), b = idx(+m[2]);
+    if (a == null || b == null) continue;
+    const lo = Math.min(a, b), hi = Math.max(a, b);
+    if (hi - lo === 1) out[lo] ??= d;                    // the diagonal has become a side
+    else if (lo === 0 && hi === n - 1) out[hi] ??= d;
+    else out[`d${lo}-${hi}`] = d;
+  }
+  return out;
+}
+
+// New corner halfway along side i (i → i+1); the user then drags it into place.
+export function insertStation(s, i) {
+  const n = s.stations.length, a = s.stations[i], b = s.stations[(i + 1) % n];
+  const Ad = adjustSurvey(s), ca = Ad.corrected[i], cb = Ad.corrected[(i + 1) % n];
+  const mid = (p, q) => ({ lat: (p.lat + q.lat) / 2, lon: (p.lon + q.lon) / 2 });
+  const base = a.id.replace(/\d+$/, ''); let k = 1;
+  while (s.stations.some(x => x.id === base + k)) k++;
+  s.stations.splice(i + 1, 0, { id: base + k, ...mid(a, b), acc: Math.max(a.acc, b.acc), n: 0, added: true, manual: mid(ca, cb) });
+  s.tapes = rekey(s.tapes, n + 1, j => j === i ? null : j > i ? j + 1 : j, j => j > i ? j + 1 : j);
+  return i + 1;
+}
+export function deleteStation(s, i) {
+  const n = s.stations.length;
+  if (n <= 3) throw new Error('At least 3 corners are needed.');
+  s.stations.splice(i, 1);
+  s.tapes = rekey(s.tapes, n - 1, j => j === i || j === (i - 1 + n) % n ? null : j > i ? j - 1 : j, j => j === i ? null : j > i ? j - 1 : j);
 }

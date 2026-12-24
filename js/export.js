@@ -22,6 +22,11 @@ export function toCSV(survey, P, terrain) {
     rows.push(['Station', 'Latitude_GPS_only', 'Longitude_GPS_only', 'Accuracy_m', 'Correction', 'Moved_m']);
     Ad.raw.forEach((r, i) => rows.push([r.id, r.lat.toFixed(8), r.lon.toFixed(8), (r.acc || 0).toFixed(2),
       r.manual ? 'placed on map' : r.offset?.dist > 0 ? `offset ${r.offset.dist.toFixed(2)} m @ ${r.offset.bearing.toFixed(0)} deg` : '', Ad.shifts[i].toFixed(3)]));
+    if (Ad.tapes.length) {
+      rows.push([], ['Side', 'Tape_m', 'Tape_ft', 'GPS_only_m', 'Adjusted_m']);
+      Ad.tapes.forEach(t => rows.push([t.line, t.measured.toFixed(3), (t.measured / FT).toFixed(3), t.gps.toFixed(3), t.adjusted.toFixed(3)]));
+      if (Ad.tally) rows.push(['Tape_total_m', Ad.tally.tapeSum.toFixed(3)], ...(Ad.tally.complete ? [['Gap_before_adjustment_m', Ad.tally.gap.toFixed(3)]] : []), ['Tallied', Ad.tally.ok ? 'yes' : 'no']);
+    }
   } else rows.push(['Area_m2', P.area.toFixed(2)], ['Area_acres', (P.area / 4046.8564224).toFixed(5)], ['Area_ha', (P.area / 10000).toFixed(5)], ['Perimeter_m', P.perimeter.toFixed(3)]);
   return { name: safeName(survey) + '.csv', type: 'text/csv', data: rows.map(r => r.map(csvCell).join(',')).join('\r\n') };
 }
