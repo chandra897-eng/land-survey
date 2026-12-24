@@ -22,7 +22,7 @@ export const TYPES = {
   parking: { cat: 'resort', geom: 'rect', name: 'Parking', w: 15.24, l: 5.4864 },
   court:   { cat: 'resort', geom: 'rect', name: 'Sports court', w: 6.096, l: 13.4112 },
   play:    { cat: 'resort', geom: 'rect', name: 'Children’s play area', w: 9.144, l: 7.62 },
-  lawn:    { cat: 'resort', geom: 'poly', name: 'Lawn', color: '#5f9d3f', fill: '#a9d67c' },
+  lawn:    { cat: 'resort', geom: 'poly', name: 'Grass, lawn', color: '#5f9d3f', fill: '#a9d67c' },
   jack:    { cat: 'tree', geom: 'round', name: 'Jackfruit tree', d: 9 },
   mango:   { cat: 'tree', geom: 'round', name: 'Mango tree', d: 9 },
   coconut: { cat: 'tree', geom: 'round', name: 'Coconut palm', d: 7 },
@@ -284,6 +284,9 @@ export function areaSVG(type, pts, u = 1) {
   if (type === 'lawn') { const id = 'lawn' + (++clipId), g = n2(3.4 * u); return `<defs><pattern id="${id}" width="${g}" height="${g}" patternUnits="userSpaceOnUse"><path d="M${n2(.6 * u)} ${n2(1.3 * u)}l${n2(-.25 * u)} ${n2(-.7 * u)}m${n2(.25 * u)} ${n2(.7 * u)}v${n2(-.9 * u)}m0 ${n2(.9 * u)}l${n2(.3 * u)} ${n2(-.7 * u)}M${n2(2.3 * u)} ${n2(3 * u)}l${n2(-.25 * u)} ${n2(-.7 * u)}m${n2(.25 * u)} ${n2(.7 * u)}v${n2(-.9 * u)}m0 ${n2(.9 * u)}l${n2(.3 * u)} ${n2(-.7 * u)}" stroke="#3f7d2a" stroke-width="${n2(.17 * u)}" fill="none" stroke-linecap="round"/></pattern></defs><path d="${d}" fill="${t.fill}"/><path d="${d}" fill="url(#${id})" stroke="${t.color}" stroke-width="${n2(.5 * u)}" stroke-linejoin="round"/>`; }
   return `<path d="M${P(pts)}Z" fill="${t.fill}" fill-opacity=".85" stroke="${t.color}" stroke-width="${n2(.5 * u)}" stroke-linejoin="round"/>`;
 }
+
+// Grass over the whole plot, drawn under everything else.
+export function groundSVG(pts, u = 1) { return areaSVG('lawn', pts, u).replaceAll('fill="#a9d67c"', 'fill="#d3ebb9"').replaceAll('stroke="#3f7d2a"', 'stroke="#7fb562"').replaceAll('stroke="#5f9d3f"', 'stroke="none"'); }
 
 // Small standalone picture for menus, legends and tables.
 export function iconSVG(type, px = 44) {

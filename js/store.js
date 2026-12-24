@@ -1,4 +1,5 @@
 // Local persistence: surveys, settings, offline area index (all on the phone).
+import { FENCE_DEFAULTS, BLOCKS } from './fence.js';
 const KEY_SURVEYS = 'ls.surveys.v1', KEY_SETTINGS = 'ls.settings.v1', KEY_AREAS = 'ls.areas.v1';
 
 const DEFAULT_SETTINGS = {
@@ -43,12 +44,26 @@ export function exportSurveys(list) {
   return JSON.stringify({ app: 'land-survey', version: 2, exported: new Date().toISOString(), surveys: list });
 }
 const num = v => typeof v === 'number' && Number.isFinite(v);
+function cleanFence(f, n) {
+  if (!f || typeof f !== 'object') return null;
+  const o = {};
+  for (const [k, v] of Object.entries(FENCE_DEFAULTS)) if (k in f && k !== 'off' && k !== 'gates' && typeof f[k] === typeof v && (typeof v !== 'number' || (num(f[k]) && f[k] >= 0 && f[k] < 1e5))) o[k] = f[k];
+  if (!['wire', 'mesh', 'wall'].includes(o.type)) delete o.type;
+  if (!Object.hasOwn(BLOCKS, o.block)) delete o.block;
+  if ('spacing' in o && !(o.spacing >= .3) && o.spacing !== 0) delete o.spacing;
+  for (const k of ['lines', 'wallLines']) if (k in o) o[k] = Math.min(20, Math.round(o[k]));
+  const side = i => Number.isInteger(i) && i >= 0 && i < n;
+  o.off = Array.isArray(f.off) ? f.off.filter(side) : []; o.gates = Array.isArray(f.gates) ? f.gates.filter(g => g && side(g.side) && num(g.width) && g.width > 0).map(g => ({ side: g.side, width: g.width })).slice(0, 20) : [];
+  return o;
+}
 function cleanSurvey(s) {
   if (!s || typeof s !== 'object' || !/^[\w-]{1,60}$/.test(s.id) || !Array.isArray(s.stations) || !s.stations.every(p => p && num(p.lat) && num(p.lon))) return null;
   s.project = s.project && typeof s.project === 'object' ? s.project : {};
   s.stations.forEach(p => { p.id = String(p.id); if (!num(p.acc)) p.acc = 0; });
   s.track = Array.isArray(s.track) ? s.track : [];
   const pt = p => p && num(p.lat) && num(p.lon);
+  if (s.ground !== 'grass') delete s.ground;
+  s.fence = cleanFence(s.fence, s.stations.length); if (!s.fence) delete s.fence;
   s.features = (Array.isArray(s.features) ? s.features : []).filter(f => f && /^\w{1,40}$/.test(f.id) && (Array.isArray(f.pts) ? f.pts.length > 1 && f.pts.every(pt) : pt(f)))
     .map(f => { for (const k of ['w', 'l', 'd', 'rot', 'acc', 'fall']) if (k in f && !num(f[k])) delete f[k]; if (f.shape && !(Array.isArray(f.shape) && f.shape.length > 2 && f.shape.every(p => Array.isArray(p) && num(p[0]) && num(p[1])))) delete f.shape; return f; });
   return s;

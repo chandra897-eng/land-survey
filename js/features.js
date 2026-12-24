@@ -110,6 +110,22 @@ export function retype(f, type, stations) {
 }
 
 // Everything the report and the exports need, in one list.
+// Names of other buildings or structures that take up the same ground as f (trees and ground areas may overlap).
+const solid = f => { const t = typeOf(f); return t.geom === 'rect' || (t.geom === 'round' && t.cat !== 'tree'); };
+function outline(f, st) {
+  const c = centre(f, st), r = typeOf(f).geom === 'rect' ? footprint(f, st) : Array.from({ length: 16 }, (_, i) => G.offsetLatLon(c.lat, c.lon, dims(f).w / 2 * Math.cos(i * .3927), dims(f).w / 2 * Math.sin(i * .3927)));
+  return r.map(p => ({ lat: c.lat + (p.lat - c.lat) * .97, lon: c.lon + (p.lon - c.lon) * .97 }));       // walls may touch
+}
+const cross = (a, b, c, d) => { const s = (p, q, r) => (q.lon - p.lon) * (r.lat - p.lat) - (q.lat - p.lat) * (r.lon - p.lon); return s(a, b, c) * s(a, b, d) < 0 && s(c, d, a) * s(c, d, b) < 0; };
+export function clashes(f, features, st) {
+  if (!solid(f)) return [];
+  const A = outline(f, st);
+  return features.filter(g => {
+    if (g.id === f.id || !TYPES[g.type] || !solid(g)) return false;
+    const B = outline(g, st);
+    return isInside(A[0], B) || isInside(B[0], A) || A.some((p, i) => B.some((q, j) => cross(p, A[(i + 1) % A.length], q, B[(j + 1) % B.length])));
+  });
+}
 export function describe(survey) {
   return (survey.features || []).filter(f => TYPES[f.type]).map(f => {
     const t = typeOf(f), o = { f, t, name: f.name || t.name, building: isBuilding(f) };

@@ -1,4 +1,6 @@
 // Land Survey — app controller: navigation, guided survey flow, results, offline maps, settings.
+import * as PDF from './pdf.js';
+import { createFenceUI } from './fence-ui.js';
 import * as G from './geo.js';
 import * as GPS from './gps.js';
 import * as S from './store.js';
@@ -10,7 +12,7 @@ import * as A from './adjust.js';
 import { createObjectsUI, drawFeatures } from './objects-ui.js';
 import { iconSVG, typeOf } from './symbols.js';
 
-const APP_VERSION = '1.4.0';
+const APP_VERSION = '1.5.0';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 let cfg = S.settings();
@@ -37,7 +39,7 @@ function modal(html, buttons = [{ label: 'OK', value: true, cls: 'primary' }]) {
 const confirmBox = (title, text, ok = 'OK', cls = 'primary') =>
   modal(`<h3>${esc(title)}</h3><p>${text}</p>`, [{ label: 'Cancel', value: false }, { label: ok, value: true, cls }]);
 
-const VIEWS = { home: 'Land Survey', offline: 'Offline maps', new: 'New survey', survey: 'Survey', result: 'Survey result', report: 'Survey report', objects: 'Add to the plan', transfer: 'Move surveys', settings: 'Settings' };
+const VIEWS = { home: 'Land Survey', offline: 'Offline maps', new: 'New survey', survey: 'Survey', result: 'Survey result', report: 'Survey report', objects: 'Add to the plan', fence: 'Fence and wall', transfer: 'Move surveys', settings: 'Settings' };
 function show(name, { title, replace = false, data } = {}) {
   if (replace) stack.pop();
   stack.push({ name, title: title || VIEWS[name], data });
@@ -53,7 +55,7 @@ function render() {
   if (top.name !== 'objects') objectsUI?.close();
   window.scrollTo(0, 0);
   ({ home: renderHome, offline: renderOffline, new: renderNew, survey: () => {}, result: () => renderResult(top.data),
-     report: () => renderReport(top.data), settings: renderSettings, objects: () => renderObjects(top.data), transfer: renderTransfer })[top.name]?.();
+     report: () => renderReport(top.data), settings: renderSettings, objects: () => renderObjects(top.data), fence: () => renderFence(top.data), transfer: renderTransfer })[top.name]?.();
 }
 async function back() {
   const top = stack[stack.length - 1];
@@ -168,6 +170,30 @@ function renderObjects(id) {
   objectsUI = objectsUI || createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save: S.saveSurvey, stationsOf: x => correctedView(x).sc.stations,
     fmtLen: m => R.fmtTape(m, cfg.tapeUnit), readTape: readLen, lenInputs });
   objectsUI.open(s, back);
+}
+
+// ---------------- FENCE AND WALL ----------------
+let fenceUI = null;
+function renderFence(id) {
+  const s = S.getSurvey(id); if (!s) return back();
+  fenceUI = fenceUI || createFenceUI({ $, esc, toast, lenInputs, readLen, fmtLen: m => R.fmtTape(m, cfg.tapeUnit), save: S.saveSurvey, shareText,
+    makePDF: (html, name, foot) => savePDF(PDF.layoutPages(html, foot), name) });
+  fenceUI(s, correctedView(s).P);
+}
+async function shareText(title, text) {
+  if (navigator.share) { try { await navigator.share({ title, text: `${title}\n${text}` }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  try { await navigator.clipboard.writeText(`${title}\n${text}`); toast('List copied. Paste it into a message.'); } catch { modal(`<h3>${esc(title)}</h3><textarea rows="12" readonly>${esc(text)}</textarea>`); }
+}
+// Makes the PDF, then hands it over. A phone only opens its share sheet straight after a tap, so there it asks for one.
+let making = false;
+async function savePDF(pages, title) {
+  if (making) return; making = true;
+  try {
+    const blob = await PDF.pagesToPDF(pages, title, (i, n) => toast(`Making the PDF, sheet ${i} of ${n}…`, 20000)); toast('PDF ready', 1200);
+    const file = { name: `${title.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ').trim() || 'Survey'}.pdf`, type: 'application/pdf', data: blob };
+    if (matchMedia('(pointer: coarse)').matches && !await modal(`<h3>Your PDF is ready</h3><p>${pages.length} A4 sheet${pages.length > 1 ? 's' : ''}. Tap below, then choose Save to Files, Print, WhatsApp or Mail.</p>`, [{ label: 'Close', value: false }, { label: 'Share or save', value: true, cls: 'primary', check: () => { X.shareFile(file).then(r => { if (r === 'downloaded') toast(`Saved ${file.name}`); }); return true; } }])) return;
+    if (!matchMedia('(pointer: coarse)').matches) { X.downloadFile(file); toast(`Saved ${file.name}`); }
+  } catch (e) { console.error(e); toast('Could not make the PDF: ' + e.message, 5000); } finally { making = false; }
 }
 
 // ---------------- MOVE SURVEYS BETWEEN PHONE AND COMPUTER ----------------
@@ -927,7 +953,12 @@ function renderResult(id, keepView = false) {
       ${s.features?.length ? `<div class="obj-list">${Object.entries(s.features.reduce((a, f) => (a[f.type] = (a[f.type] || 0) + 1, a), {})).map(([k, n]) => `<span>${iconSVG(k, 30)}${esc(typeOf({ type: k }).name)}${n > 1 ? ` × ${n}` : ''}</span>`).join('')}</div>`
         : `<div class="add-pics">${['house', 'temple', 'pool', 'resto', 'coconut', 'banana'].map(k => iconSVG(k, 44)).join('')}</div><p class="hint">Go back into the plot, mark the corners of each building, and choose what it is. Add pools, lawns, trees and slopes too.</p>`}
       <button class="btn primary wide" id="rObj">${s.features?.length ? 'Add or change objects' : 'Add to the plan'}</button>
+      <label class="check"><input type="checkbox" id="rGrass" ${s.ground === 'grass' ? 'checked' : ''}> Grass over the whole plot</label>
     </div>
+
+    <h2 class="sec">Fence or compound wall</h2>
+    <div class="card flat"><p class="hint" style="margin-top:0">Works out the pillars, wire, mesh or blocks for this boundary. It is only for you and is never printed on the survey.</p>
+      <button class="btn wide" id="rFence">${s.fence ? 'Open fence list' : 'Calculate the fence'}</button></div>
 
     <h2 class="sec">Tape measurements and tally</h2>
     <div class="card corr">
@@ -988,6 +1019,8 @@ function renderResult(id, keepView = false) {
     <h2 class="sec">Manage</h2>
     <div class="btn-grid"><button class="btn span" id="rSend">Send to computer or phone</button><button class="btn" id="rEdit">Edit details</button><button class="btn danger" id="rDel">Delete survey</button></div>`;
   $('rReport').onclick = () => { if (!readForm()) return; S.saveSurvey(s); show('report', { data: s.id }); };
+  $('rFence').onclick = () => { if (!readForm()) return; S.saveSurvey(s); show('fence', { data: s.id }); };
+  $('rGrass').onchange = e => { if (!readForm()) return; if (e.target.checked) s.ground = 'grass'; else delete s.ground; S.saveSurvey(s); renderResult(id, true); };
   $('rEdit').onclick = () => editDetails(s);
   $('rObj').onclick = () => { if (!readForm()) return; S.saveSurvey(s); dragMode = false; show('objects', { data: s.id }); };
   $('rSend').onclick = () => { if (!readForm()) return; S.saveSurvey(s); sendSurveys([S.getSurvey(s.id)]); };
@@ -1104,10 +1137,21 @@ async function renderReport(id) {
   const s = S.getSurvey(id), { Ad, sc, P } = correctedView(s);
   $('report').innerHTML = '<p class="hint" style="padding:20px">Preparing report…</p>';
   let t = null; try { t = await loadTerrain(sc); } catch {}
-  $('report').innerHTML = R.buildReport(sc, P, t, cfg, Ad);
+  const draw = () => {
+    const work = copyKind === 'working', name = `${s.project.name || 'Survey'} - ${work ? 'working copy' : 'boundary plan'}`;
+    reportPages = PDF.layoutPages(R.buildReport(sc, P, t, { ...cfg, copy: copyKind }, Ad), `${s.project.name ? s.project.name + ' · ' : ''}${R.drawingNo(s)}`); reportPages.title = name;
+    $('report').replaceChildren(...reportPages); fitPages();
+    document.querySelectorAll('[data-copy]').forEach(b => b.setAttribute('aria-selected', b.dataset.copy === copyKind));
+    $('copyHint').textContent = work ? 'For you: accuracy, GPS-only comparison and tape tally.' : 'For submitting: final boundary, sizes and area.';
+  };
+  document.querySelectorAll('[data-copy]').forEach(b => b.onclick = () => { copyKind = b.dataset.copy; draw(); });
+  draw();
   document.title = `${s.project.name || 'Survey'} — ${R.drawingNo(s)}`;
 }
-$('btnPrint').onclick = () => window.print();
+let copyKind = 'official', reportPages = [];
+const fitPages = () => { const w = $('report').clientWidth - 20; if (w > 0) $('report').style.setProperty('--z', Math.min(1.25, w / 794).toFixed(4)); };
+window.addEventListener('resize', fitPages);
+$('btnPrint').onclick = () => reportPages.length && savePDF(reportPages, reportPages.title);
 window.addEventListener('afterprint', () => { document.title = 'Land Survey'; });
 
 // ---------------- SETTINGS ----------------

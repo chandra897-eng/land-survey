@@ -1,7 +1,7 @@
 // Survey report: A4 boundary plan (SVG, drawn to scale on the UTM grid) + coordinate & line schedules.
 import { AREA_UNITS, FT, fmtBearing, fmtAngle, fmtLatLonDMS, fmtNum, toUTM, quickDist, ACC_TO_SIGMA, SIGMA_TO_R95, dms } from './geo.js';
 import { describe } from './features.js';
-import { drawSymbol, iconSVG, lineSVG, areaSVG, lettering } from './symbols.js';
+import { drawSymbol, iconSVG, lineSVG, areaSVG, groundSVG, lettering } from './symbols.js';
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const SCALES = [100, 200, 250, 500, 1000, 1250, 1500, 2000, 2500, 5000, 10000, 20000, 25000, 50000, 100000];
@@ -57,6 +57,7 @@ function niceStep(range, target = 5) {
 
 // ---------- Plan sheet ----------
 function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = positions to enlarge (second sheet)
+  const work = cfg.copy === 'working', both = work && Ad?.corrected_;   // the official copy shows the final boundary only
   const W = 172, H = 240;                                 // mm; fits A4 inside iPhone print margins at true scale
   const frame = { x: 0.5, y: 0.5, w: W - 1, h: H - 1 };
   const header = { y: 0.5, h: 13 };
@@ -84,7 +85,7 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
   // Header
   s += `<line x1="0.5" y1="${header.h}" x2="${W - 0.5}" y2="${header.h}" stroke="#000" stroke-width="0.35"/>`;
   s += `<text x="4" y="6.2" font-size="4.6" font-weight="700" letter-spacing="0.3">${detail ? 'SITE DETAIL PLAN' : 'BOUNDARY SURVEY PLAN'}</text>`;
-  s += `<text x="4" y="10.6" font-size="2.5" fill="#333">${detail ? 'Enlarged view of the objects on the plot' : 'GNSS perimeter survey'} · ${esc(survey.project.name || 'Untitled parcel')}</text>`;
+  s += `<text x="4" y="10.6" font-size="2.5" fill="#333">${detail ? 'Enlarged view of the objects on the plot' : `Prepared from ${methodText(survey)}`} · ${esc(survey.project.name || 'Untitled parcel')}</text>`;
   s += `<text x="${W - 4}" y="6.2" font-size="3" text-anchor="end" font-weight="700">${drawingNo(survey)}${detail ? ' / 2' : ''}</text>`;
   s += `<text x="${W - 4}" y="10.6" font-size="2.3" text-anchor="end" fill="#333">Scale 1:${denom.toLocaleString()} on A4${detail ? ` · object ${detail.nos.length > 1 ? 'numbers as in the' : 'number as in the'} schedule` : ''}</text>`;
 
@@ -94,6 +95,7 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
   for (let e = Math.ceil(e0 / gStep) * gStep; e <= e1; e += gStep) s += `<line x1="${X(e)}" y1="${draw.y}" x2="${X(e)}" y2="${draw.y + draw.h}" stroke="#9fb3c8" stroke-width="0.12" stroke-dasharray="0.8 0.8"/>`;
   for (let n = Math.ceil(n0 / gStep) * gStep; n <= n1; n += gStep) s += `<line x1="${draw.x}" y1="${Y(n)}" x2="${draw.x + draw.w}" y2="${Y(n)}" stroke="#9fb3c8" stroke-width="0.12" stroke-dasharray="0.8 0.8"/>`;
 
+  if (survey.ground === 'grass') s += groundSVG(P.utm.map(u => [X(u.E), Y(u.N)]));
   // Contours
   if (terrain?.contours) {
     const ci = terrain.contours.interval, idx = ci * 5;
@@ -113,11 +115,11 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
 
   // Parcel
   const pp = P.utm.map(u => [X(u.E), Y(u.N)]);
-  if (Ad?.corrected_) {
+  if (both) {
     const rp = Ad.raw.map(st => { const u = toUTM(st.lat, st.lon, P.zone); return [X(u.E), Y(u.N)]; });
     s += `<polygon points="${rp.map(p => p.join(',')).join(' ')}" fill="none" stroke="#6b7785" stroke-width="0.3" stroke-dasharray="1.2 0.8"/>`;
   }
-  s += `<polygon points="${pp.map(p => p.join(',')).join(' ')}" fill="url(#hatch${id})" stroke="#c00000" stroke-width="0.55" stroke-linejoin="round"/>`;
+  s += `<polygon points="${pp.map(p => p.join(',')).join(' ')}" fill="${survey.ground === 'grass' ? 'none' : `url(#hatch${id})`}" stroke="#c00000" stroke-width="0.55" stroke-linejoin="round"/>`;
   // Centre of area (not the mean of the corners, which drifts towards closely spaced ones)
   let cA = 0, cx = 0, cy = 0;
   pp.forEach((p, i) => { const q = pp[(i + 1) % pp.length], w = p[0] * q[1] - q[0] * p[1]; cA += w; cx += (p[0] + q[0]) * w; cy += (p[1] + q[1]) * w; });
@@ -251,21 +253,23 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
   const lg = { x: draw.x + draw.w - 46, y: draw.y + draw.h - 21 };
   s += `<g font-size="1.8"><rect x="${lg.x}" y="${lg.y}" width="44" height="19" fill="#fff" stroke="#000" stroke-width="0.2"/>
     <text x="${lg.x + 2}" y="${lg.y + 3.4}" font-weight="700">LEGEND</text>
-    <line x1="${lg.x + 2}" y1="${lg.y + 6.5}" x2="${lg.x + 9}" y2="${lg.y + 6.5}" stroke="#c00000" stroke-width="0.55"/><text x="${lg.x + 11}" y="${lg.y + 7.1}">${Ad?.corrected_ ? "Corrected boundary" : "Surveyed boundary"}</text>
-    <circle cx="${lg.x + 5.5}" cy="${lg.y + 10.3}" r="0.9" fill="#fff" stroke="#c00000" stroke-width="0.35"/><text x="${lg.x + 11}" y="${lg.y + 10.9}">GNSS station (averaged)</text>
-    <line x1="${lg.x + 2}" y1="${lg.y + 14}" x2="${lg.x + 9}" y2="${lg.y + 14}" stroke="#a0642b" stroke-width="0.3"/><text x="${lg.x + 11}" y="${lg.y + 14.6}">${terrain?.contours ? `Contour (${terrain.contours.interval} m, DEM)` : 'Contours not available'}</text>
+    <line x1="${lg.x + 2}" y1="${lg.y + 6.5}" x2="${lg.x + 9}" y2="${lg.y + 6.5}" stroke="#c00000" stroke-width="0.55"/><text x="${lg.x + 11}" y="${lg.y + 7.1}">${both ? "Corrected boundary" : "Surveyed boundary"}</text>
+    <circle cx="${lg.x + 5.5}" cy="${lg.y + 10.3}" r="0.9" fill="#fff" stroke="#c00000" stroke-width="0.35"/><text x="${lg.x + 11}" y="${lg.y + 10.9}">${work ? 'GNSS station (averaged)' : 'Boundary corner'}</text>
+    ${!work && !terrain?.contours ? '' : `<line x1="${lg.x + 2}" y1="${lg.y + 14}" x2="${lg.x + 9}" y2="${lg.y + 14}" stroke="#a0642b" stroke-width="0.3"/><text x="${lg.x + 11}" y="${lg.y + 14.6}">${terrain?.contours ? `Contour (${terrain.contours.interval} m, DEM)` : 'Contours not available'}</text>`}
     <text x="${lg.x + 2}" y="${lg.y + 17.8}" font-size="1.5" fill="#334">Grid bearings, ground distances. Short lines: see schedule</text></g>`;
-  if (Ad?.corrected_) s += `<g font-size="1.8"><rect x="${lg.x}" y="${lg.y - 6}" width="44" height="6" fill="#fff" stroke="#000" stroke-width="0.2"/>
+  if (survey.ground === 'grass') { const y = lg.y - (both ? 12 : 6);
+    s += `<g font-size="1.8"><rect x="${lg.x}" y="${y}" width="44" height="6" fill="#fff" stroke="#000" stroke-width="0.2"/>${groundSVG([[lg.x + 2, y + 1.2], [lg.x + 9, y + 1.2], [lg.x + 9, y + 4.8], [lg.x + 2, y + 4.8]], .7)}<text x="${lg.x + 11}" y="${y + 3.6}">Grass</text></g>`; }
+  if (both) s += `<g font-size="1.8"><rect x="${lg.x}" y="${lg.y - 6}" width="44" height="6" fill="#fff" stroke="#000" stroke-width="0.2"/>
     <line x1="${lg.x + 2}" y1="${lg.y - 3}" x2="${lg.x + 9}" y2="${lg.y - 3}" stroke="#6b7785" stroke-width="0.3" stroke-dasharray="1.2 0.8"/><text x="${lg.x + 11}" y="${lg.y - 2.4}">As measured (GPS only)</text></g>`;
 
   // Area / summary strip
-  const units = cfg.areaUnits.filter(u => u !== prim).slice(0, Ad?.corrected_ ? 3 : 4);
+  const units = cfg.areaUnits.filter(u => u !== prim).slice(0, both ? 3 : work ? 4 : 5);
   const cells = [
-    [Ad?.corrected_ ? 'CORRECTED AREA' : 'AREA', fmtArea(P.area, prim)],
-    ...(Ad?.corrected_ ? [['GPS-ONLY AREA', fmtArea(Ad.Praw.area, prim)]] : []),
+    [both ? 'CORRECTED AREA' : 'AREA', fmtArea(P.area, prim)],
+    ...(both ? [['GPS-ONLY AREA', fmtArea(Ad.Praw.area, prim)]] : []),
     ...units.map(u => [AREA_UNITS[u].label.toUpperCase(), fmtArea(P.area, u)]),
     ['PERIMETER', fmtDist(P.perimeter, cfg.distUnit)],
-    ['AREA UNCERTAINTY (95%)', `± ${fmtArea(P.sigmaArea * 1.96, prim)} (${(P.sigmaArea * 1.96 / P.area * 100).toFixed(1)}%)`],
+    ...(work ? [['AREA UNCERTAINTY (95%)', `± ${fmtArea(P.sigmaArea * 1.96, prim)} (${(P.sigmaArea * 1.96 / P.area * 100).toFixed(1)}%)`]] : []),
   ];
   const cw = (W - 1) / cells.length;
   s += `<rect x="0.5" y="${strip.y}" width="${W - 1}" height="${strip.h}" fill="#f2f6fa" stroke="#000" stroke-width="0.35"/>`;
@@ -281,7 +285,7 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
   const rows = [
     [['PROJECT', p.name || '—', 2], ['DRAWING NO.', drawingNo(survey), 1]],
     [['CLIENT / OWNER', p.client || '—', 1], ['LOCATION', p.location || '—', 1], ['SURVEY / PLOT NO.', p.surveyNo || '—', 1]],
-    [['DATUM', 'WGS 84 (GNSS)', 1], ['PROJECTION', `UTM Zone ${P.zone}${P.hemi}`, 1], ['INSTRUMENT', instrument(survey), 1]],
+    [['DATUM', 'WGS 84', 1], ['PROJECTION', `UTM Zone ${P.zone}${P.hemi}`, 1], work ? ['INSTRUMENT', instrument(survey), 1] : ['METHOD', survey.practice ? 'Simulated (practice)' : methodText(survey), 1]],
     [['DATE OF SURVEY', fmtDate(surveySpan(survey).start), 1], ['TIME OF SURVEY (IST, UTC+05:30)', fmtSpanIST(survey), 2]],
   ];
   const rh = tb.h / rows.length;
@@ -307,6 +311,9 @@ function planSVG(survey, P, terrain, cfg, Ad, detail) {         // detail = posi
   return { svg: s, denom };
 }
 
+const sidesTaped = s => Object.keys(s.tapes || {}).filter(k => /^\d+$/.test(k) && s.tapes[k] > 0 && +k < s.stations.length).length;
+const methodText = s => s.practice ? 'simulated positions' : Object.values(s.tapes || {}).some(v => v > 0) ? 'GNSS and tape measurement' : 'GNSS positioning';
+const cap = t => t[0].toUpperCase() + t.slice(1);
 function instrument(s) { return s.practice ? 'Simulated GPS (practice)' : `${s.device || 'Smartphone'} GNSS (consumer grade)`; }
 function deviceText(s) { const d = s.practice ? 'GPS simulator (practice mode)' : (s.device || 'smartphone'); return (/^[aeiouAEIOU]/.test(d) ? 'an ' : 'a ') + d; }
 function truncate(s, n) { s = String(s); return s.length > n ? s.slice(0, n - 1) + '…' : s; }
@@ -318,6 +325,7 @@ function watermarkSVG(W, H) {
 const medianAcc = st => { const a = st.map(x => x.acc).sort((p, q) => p - q); return a.length ? a[Math.floor(a.length / 2)] : 0; };
 
 export function buildReport(survey, P, terrain, cfg, Ad) {
+  const work = cfg.copy === 'working', taped = sidesTaped(survey);
   const { svg, denom } = planSVG(survey, P, terrain, cfg, Ad);
   const objs = describe(survey), U = p => toUTM(p.lat, p.lon, P.zone);
   let sheet2 = null;
@@ -344,32 +352,42 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
   h += head('SURVEY SCHEDULES');
 
   h += `<h3>1. Station coordinate schedule</h3>
-  <table class="tbl"><thead><tr><th>Stn</th><th>Latitude</th><th>Longitude</th><th>Easting (m)</th><th>Northing (m)</th><th>Elev. (m)</th><th>Int. angle</th><th>±95% (m)</th><th>Obs.</th></tr></thead><tbody>`;
+  <table class="tbl"><thead><tr><th>Stn</th><th>Latitude</th><th>Longitude</th><th>Easting (m)</th><th>Northing (m)</th>${work || dem ? '<th>Elev. (m)</th>' : ''}<th>Int. angle</th>${work ? '<th>±95% (m)</th><th>Obs.</th>' : ''}</tr></thead><tbody>`;
   st.forEach((s, i) => {
     const u = P.utm[i];
     const elev = dem ? fmtNum(dem[i], 1) : s.alt != null ? fmtNum(s.alt, 1) + '*' : '—';
     h += `<tr><td class="c b">${esc(s.id)}</td><td>${fmtLatLonDMS(s.lat, true)}<small>${s.lat.toFixed(7)}</small></td><td>${fmtLatLonDMS(s.lon, false)}<small>${s.lon.toFixed(7)}</small></td>
-      <td class="r">${fmtNum(u.E, 2)}</td><td class="r">${fmtNum(u.N, 2)}</td><td class="r">${elev}</td><td class="r">${fmtAngle(P.angles[i])}</td>
-      <td class="r">${fmtNum(r95(s), 1)}${s.weak ? ' ⚠' : ''}</td><td class="r">${s.added ? '—' : s.n || 1}</td></tr>`;
+      <td class="r">${fmtNum(u.E, 2)}</td><td class="r">${fmtNum(u.N, 2)}</td>${work || dem ? `<td class="r">${elev}</td>` : ''}<td class="r">${fmtAngle(P.angles[i])}</td>
+      ${work ? `<td class="r">${fmtNum(r95(s), 1)}${s.weak ? ' ⚠' : ''}</td><td class="r">${s.added ? '—' : s.n || 1}</td>` : ''}</tr>`;
   });
-  h += `</tbody><tfoot><tr><td colspan="6" class="r">Sum of interior angles</td><td class="r">${fmtAngle(P.angleSum)}</td><td colspan="2" class="l">theory ${fmtAngle(P.angleSumTheory)}</td></tr></tfoot></table>
-  <p class="note">Elevations: ${dem ? 'from public digital elevation model (DEM) at each station' : '* GNSS-derived height (low accuracy, ±10 m or worse)'}. ±95% = horizontal position uncertainty at 95% confidence derived from device-reported accuracy.</p>`;
+  h += `</tbody><tfoot><tr><td colspan="${work || dem ? 6 : 5}" class="r">Sum of interior angles</td><td class="r">${fmtAngle(P.angleSum)}</td>${work ? `<td colspan="2" class="l">theory ${fmtAngle(P.angleSumTheory)}</td>` : ''}</tr></tfoot></table>
+  ${work ? `<p class="note">Elevations: ${dem ? 'from public digital elevation model (DEM) at each station' : '* GNSS-derived height (low accuracy, ±10 m or worse)'}. ±95% = horizontal position uncertainty at 95% confidence derived from device-reported accuracy.</p>` : dem ? '<p class="note">Elevations are from a public digital elevation model.</p>' : ''}`;
 
   h += `<div class="${P.lines.length <= 36 ? 'keep' : ''}"><h3>2. Boundary line schedule</h3>
-  <table class="tbl"><thead><tr><th>Line</th><th>Grid bearing (WCB)</th><th>True bearing</th><th>Ground distance (m)</th><th>Ground distance (ft)</th><th>Grid distance (m)</th></tr></thead><tbody>`;
-  P.lines.forEach(l => {
+  <table class="tbl"><thead><tr><th>Line</th><th>Grid bearing (WCB)</th><th>True bearing</th><th>Ground distance (m)</th><th>Ground distance (ft)</th><th>Grid distance (m)</th>${taped ? '<th>Length by</th>' : ''}</tr></thead><tbody>`;
+  P.lines.forEach((l, i) => {
     h += `<tr><td class="c b">${esc(l.from)}–${esc(l.to)}</td><td class="c">${fmtBearing(l.gridBearing)}</td><td class="c">${fmtBearing(l.bearing)}</td>
-      <td class="r b">${fmtNum(l.length, 2)}</td><td class="r">${fmtNum(l.length / FT, 2)}</td><td class="r">${fmtNum(l.gridLength, 2)}</td></tr>`;
+      <td class="r b">${fmtNum(l.length, 2)}</td><td class="r">${fmtNum(l.length / FT, 2)}</td><td class="r">${fmtNum(l.gridLength, 2)}</td>${taped ? `<td class="c">${survey.tapes[i] > 0 ? 'Tape' : 'GNSS'}</td>` : ''}</tr>`;
   });
-  h += `</tbody><tfoot><tr><td colspan="3" class="r">Perimeter</td><td class="r b">${fmtNum(P.perimeter, 2)}</td><td class="r">${fmtNum(P.perimeter / FT, 2)}</td><td></td></tr></tfoot></table></div>`;
+  h += `</tbody><tfoot><tr><td colspan="3" class="r">Perimeter</td><td class="r b">${fmtNum(P.perimeter, 2)}</td><td class="r">${fmtNum(P.perimeter / FT, 2)}</td><td${taped ? ' colspan="2"' : ''}></td></tr></tfoot></table></div>`;
 
   h += `<div class="two"><div><h3>3. Area statement</h3><table class="tbl"><tbody>`;
   ['sqm', 'ha', 'acre', 'sqft', 'sqyd', 'cent', 'gunta'].forEach(u => {
     h += `<tr><td>${AREA_UNITS[u].label}</td><td class="r ${u === cfg.primaryArea ? 'b' : ''}">${fmtNum(areaIn(P.area, u), u === 'ha' || u === 'acre' ? 4 : 2)}</td></tr>`;
   });
-  h += `<tr><td>Uncertainty (95%)</td><td class="r">± ${fmtNum(P.sigmaArea * 1.96, 1)} m² (${(P.sigmaArea * 1.96 / P.area * 100).toFixed(2)}%)</td></tr></tbody></table></div>`;
+  h += `${work ? `<tr><td>Uncertainty (95%)</td><td class="r">± ${fmtNum(P.sigmaArea * 1.96, 1)} m² (${(P.sigmaArea * 1.96 / P.area * 100).toFixed(2)}%)</td></tr>` : ''}</tbody></table></div>`;
 
-  h += `<div><h3>4. Survey quality</h3><table class="tbl kv"><tbody>
+  if (!work) h += `<div><h3>4. Survey particulars</h3><table class="tbl kv"><tbody>
+    <tr><td>Method</td><td>${cap(methodText(survey))}</td></tr>
+    <tr><td>Boundary corners</td><td>${st.length}</td></tr>
+    ${taped ? `<tr><td>Sides measured by tape</td><td>${taped} of ${st.length}</td></tr>` : ''}
+    <tr><td>Perimeter</td><td>${fmtNum(P.perimeter, 2)} m (${fmtNum(P.perimeter / FT, 2)} ft)</td></tr>
+    <tr><td>Boundary figure</td><td>${P.selfIntersecting ? '⚠ boundary lines cross' : 'Closed, no crossing lines'}</td></tr>
+    <tr><td>Datum and projection</td><td>WGS 84, UTM Zone ${P.zone}${P.hemi}</td></tr>
+    ${survey.ground === 'grass' ? '<tr><td>Ground cover</td><td>Grass</td></tr>' : ''}
+    <tr><td>Date and time of survey</td><td>${fmtDate(surveySpan(survey).start)}, ${fmtSpanIST(survey)}</td></tr>
+  </tbody></table></div></div>`;
+  else h += `<div><h3>4. Survey quality</h3><table class="tbl kv"><tbody>
     <tr><td>Method</td><td>${survey.method === 'walk' ? 'Continuous boundary walk, simplified' : 'Static occupation of each corner, averaged'}</td></tr>
     <tr><td>Stations / observations</td><td>${st.length} / ${totalReadings}</td></tr>
     ${survey.method !== 'walk' ? `<tr><td>Occupation time</td><td>${survey.cornerSeconds || '—'} s per station</td></tr>` : ''}
@@ -382,7 +400,7 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
   </tbody></table></div></div>`;
 
   let sec = 5;
-  if (Ad?.corrected_) {
+  if (work && Ad?.corrected_) {
     const R0 = Ad.Praw, d = P.area - R0.area;
     h += `<h3>${sec++}. Corrections and comparison</h3>
     <table class="tbl"><thead><tr><th></th><th>As measured (GPS only)</th><th>Corrected</th><th>Difference</th></tr></thead><tbody>
@@ -419,14 +437,14 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
       : o.t.geom === 'poly' ? `${fmtNum(o.area / FT ** 2, 0)} sq ft<small>${fmtNum(o.area, 1)} m²</small>`
       : `${fmtTape(o.length)} long<small>${fmtNum(o.length, 2)} m${o.grade ? ` · fall ${fmtNum(o.f.fall, 2)} m, ${fmtNum(o.grade, 1)}%` : f0(o)}</small>`;
     const f0 = o => o.f.type === 'slope' ? ' · fall not measured' : '';
-    const how = f => f.tie ? `Tape from ${esc(f.tie.a)} (${fmtTape(f.tie.da)}) and ${esc(f.tie.b)} (${fmtTape(f.tie.db)})` : f.src === 'gps' ? `GPS, ±${fmtNum(f.acc || 0, 1)} m` : 'On satellite image';
+    const how = f => !work ? (f.tie ? `Tape from ${esc(f.tie.a)} and ${esc(f.tie.b)}` : f.src === 'gps' ? 'GNSS' : 'Site image') : f.tie ? `Tape from ${esc(f.tie.a)} (${fmtTape(f.tie.da)}) and ${esc(f.tie.b)} (${fmtTape(f.tie.db)})` : f.src === 'gps' ? `GPS, ±${fmtNum(f.acc || 0, 1)} m` : 'On satellite image';
     const roof = objs.filter(o => o.building);
     h += `<h3>${sec++}. Objects on the plan</h3>
     <table class="tbl objs"><thead><tr><th>No.</th><th></th><th>Object</th><th>Size</th><th>Nearest boundary</th><th>Position from</th></tr></thead><tbody>
     ${objs.map((o, i) => `<tr><td class="c b">${i + 1}</td><td class="c">${iconSVG(o.f.type, 22)}</td><td><b>${esc(o.name)}</b>${o.f.name ? `<small>${esc(o.t.name)}</small>` : ''}</td><td>${size(o)}</td>
-      <td>${o.set ? `${ftin(o.set.d)}<small>to side ${esc(o.set.side)}${o.set.inside ? '' : ', outside or crossing'}</small>` : '—'}</td><td>${o.pts ? 'Points marked on the map' : how(o.f)}</td></tr>`).join('')}
+      <td>${o.set ? `${ftin(o.set.d)}<small>to side ${esc(o.set.side)}${o.set.inside ? '' : ', outside or crossing'}</small>` : '—'}</td><td>${o.pts ? (work ? 'Points marked on the map' : 'Site image') : how(o.f)}</td></tr>`).join('')}
     ${roof.length ? `<tr class="b"><td colspan="3" class="r">Ground covered by buildings</td><td colspan="3" class="l">${fmtNum(roof.reduce((a, o) => a + o.area, 0) / FT ** 2, 0)} sq ft (${fmtNum(roof.reduce((a, o) => a + o.area, 0), 1)} m²), ${(roof.reduce((a, o) => a + o.area, 0) / P.area * 100).toFixed(1)}% of the plot</td></tr>` : ''}</tbody></table>
-    <p class="note">Buildings and tree spreads are drawn to scale; objects too small to see at 1:${denom.toLocaleString()} are enlarged. ${sheet2 ? `The site detail plan shows them at 1:${sheet2.denom.toLocaleString()}. ` : ''}The black mark on a building is its front. Sizes are as entered by tape, or taken from the marked corners where stated. Positions from GPS or the satellite image can be out by several metres, so distances to the boundary are only as good as the position; taped positions are the most exact.</p>`;
+    <p class="note">Buildings and tree spreads are drawn to scale; objects too small to see at 1:${denom.toLocaleString()} are enlarged. ${sheet2 ? `The site detail plan shows them at 1:${sheet2.denom.toLocaleString()}. ` : ''}The black mark on a building is its front. Sizes are as entered by tape, or taken from the marked corners where stated.${work ? ' Positions from GPS or the satellite image can be out by several metres, so distances to the boundary are only as good as the position; taped positions are the most exact.' : objs.some(o => !o.f.tie) ? ' Positions not taken by tape are approximate.' : ''}</p>`;
   }
   if (terrain?.stats) {
     const t = terrain.stats;
@@ -440,18 +458,18 @@ export function buildReport(survey, P, terrain, cfg, Ad) {
 
   const n0 = sec;
   h += `<div class="keep"><h3>${n0}. Notes</h3><ol class="notes">
-    <li>Coordinates are WGS 84 geographic, observed with the GNSS receiver of ${esc(deviceText(survey))} on ${fmtDate(surveySpan(survey).start)}. Grid coordinates are UTM Zone ${P.zone}${P.hemi} (scale factor at parcel ${P.scaleFactor.toFixed(6)}).</li>
+    <li>Coordinates are WGS 84 geographic${work ? `, observed with the GNSS receiver of ${esc(deviceText(survey))}` : ', surveyed'} on ${fmtDate(surveySpan(survey).start)}. Grid coordinates are UTM Zone ${P.zone}${P.hemi} (scale factor at parcel ${P.scaleFactor.toFixed(6)}).</li>
     <li>Plan bearings are grid bearings (whole-circle, clockwise from grid north). True north is ${fmtAngle(Math.abs(P.convergence))} ${-P.convergence >= 0 ? 'east' : 'west'} of grid north at the parcel centre.</li>
     <li>Distances are ground (ellipsoidal) distances computed by Vincenty's inverse formula on the WGS 84 ellipsoid. Area is computed by the coordinate method on a transverse Mercator projection centred on the parcel (scale 1.0), equal to the ellipsoidal area.</li>
-    <li>Position accuracy is that of consumer-grade GNSS (median device-reported accuracy ±${fmtNum(medianAcc(Ad ? Ad.raw : survey.stations), 1)} m during this survey). Each station is a weighted mean of repeated readings with outliers rejected; the stated uncertainties are derived from device-reported accuracy and propagated to the area.</li>
+    ${work ? `<li>Position accuracy is that of consumer-grade GNSS (median device-reported accuracy ±${fmtNum(medianAcc(Ad ? Ad.raw : survey.stations), 1)} m during this survey). Each station is a weighted mean of repeated readings with outliers rejected; the stated uncertainties are derived from device-reported accuracy and propagated to the area.</li>` : ''}
     ${terrain ? '<li>Contours and elevations are derived from a public digital elevation model, not field-observed levels, and are indicative only.</li>' : ''}
-    <li>This plan is a measurement record. It is not a cadastral or legal boundary survey and does not establish title. Where legal boundaries or precise dimensions are required, a licensed surveyor using survey-grade (RTK/total station) equipment should verify.</li>
-    ${Ad?.corrected_ ? '<li>The plan and schedules show the corrected survey. The uncorrected GNSS boundary is drawn dashed for comparison; both areas are stated in the corrections section.</li>' : ''}
+    ${work ? `<li>This plan is a measurement record. It is not a cadastral or legal boundary survey and does not establish title. Where legal boundaries or precise dimensions are required, a licensed surveyor using survey-grade (RTK/total station) equipment should verify.</li>` : '<li>This plan is a measurement record of the boundary as shown on site. It is not a certified cadastral survey and does not by itself establish title.</li>'}
+    ${work && Ad?.corrected_ ? '<li>The plan and schedules show the corrected survey. The uncorrected GNSS boundary is drawn dashed for comparison; both areas are stated in the corrections section.</li>' : ''}
     ${survey.project.notes ? `<li>Field notes: ${esc(survey.project.notes)}</li>` : ''}
   </ol>`;
 
   h += `<div class="cert"><div><span>Date of survey</span><b>${fmtDate(surveySpan(survey).start)}</b></div><div><span>Time of survey (IST, UTC+05:30)</span><b>${fmtSpanIST(survey)}</b></div></div>`;
-  h += `<div class="foot">Generated by Land Survey (offline web app) · ${fmtDateTime(Date.now())} · Plan scale 1:${denom.toLocaleString()} when printed on A4 at 100%</div>`;
+  h += `<div class="foot">Plan scale is 1:${denom.toLocaleString()} when printed on A4 at 100%</div>`;
   h += `</div></div>`;
   return h;
 }

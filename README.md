@@ -88,6 +88,22 @@ Open the finished survey → **Add to the plan**. Choose a house, temple, washro
 - Then enter the size, the way the front faces, and a name. For a slope, enter the height drop to get the gradient.
 - Objects appear on the plan (with an enlarged second sheet when it helps), in a numbered schedule, and in all exports.
 
+### Grass
+
+Choose **Grass, lawn** and the app asks whether to cover the **full boundary** or **only a part**. Full boundary grass stays under
+the buildings, pools and trees. The app warns you when two buildings overlap.
+
+### Fence or compound wall
+
+Open the finished survey → **Calculate the fence**. Choose barbed wire, chain link or a compound wall, then the pillar height, gap,
+number of lines, gates and which sides to fence. You get the pillars, wire in metres, rolls, blocks, cement and sand, to save as a PDF
+or send as text. It is an estimate for buying material and is never printed on the survey.
+
+### The PDF
+
+**View survey report** → **Save PDF**. The app makes the PDF itself, so there is no web address on it. **Official copy** shows the final
+boundary only. **Working copy** adds the accuracy figures, the GPS-only comparison and the tape tally, for your own records.
+
 ### Work on a computer
 
 **Phone to computer** → **Send selected** (AirDrop, email, Drive). Open the same web address on the computer and

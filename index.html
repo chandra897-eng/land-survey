@@ -135,14 +135,18 @@
     <div class="sheet" id="objSheet"></div>
   </section>
 
+  <!-- FENCE AND WALL QUANTITIES -->
+  <section class="view" id="v-fence"><div class="pad" id="fenceBody"></div></section>
+
   <!-- MOVE SURVEYS -->
   <section class="view" id="v-transfer"><div class="pad" id="transferBody"></div></section>
 
   <!-- REPORT -->
   <section class="view" id="v-report">
     <div class="report-bar no-print">
-      <button class="btn primary" id="btnPrint">Save as PDF / Print</button>
-      <span class="hint">On iPhone: Print → pinch the preview → Share → Save to Files.</span>
+      <div class="seg two-way" id="copyKind"><button data-copy="official" aria-selected="true">Official copy</button><button data-copy="working" aria-selected="false">Working copy</button></div>
+      <button class="btn primary" id="btnPrint">Save PDF</button>
+      <span class="hint" id="copyHint"></span>
     </div>
     <div class="report" id="report"></div>
   </section>
@@ -153,6 +157,7 @@
   </section>
 </main>
 
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs><pattern id="grassPat" width="22" height="22" patternUnits="userSpaceOnUse"><rect width="22" height="22" fill="#7fb94e"/><path d="M5 9l-2-5m2 5V3m0 6l2-5M15 19l-2-5m2 5v-6m0 6l2-5" stroke="#3f7d2a" stroke-width="1.5" fill="none" stroke-linecap="round"/></pattern></defs></svg>
 <input type="file" id="surveyFile" accept=".json,application/json" hidden>
 <div class="toast" id="toast" role="status"></div>
 <div class="modal" id="modal" hidden><div class="modal-card" id="modalCard"></div></div>

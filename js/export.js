@@ -137,9 +137,12 @@ export async function shareFile({ name, type, data }) {
     try { await navigator.share({ files: [file], title: name }); return 'shared'; }
     catch (e) { if (e.name === 'AbortError') return 'cancelled'; }
   }
-  const url = URL.createObjectURL(file);
+  return downloadFile({ name, type, data });
+}
+export function downloadFile({ name, type, data }) {
+  const url = URL.createObjectURL(new File([data], name, { type }));
   const a = Object.assign(document.createElement('a'), { href: url, download: name });
   document.body.appendChild(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
   return 'downloaded';
 }

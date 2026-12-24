@@ -14,6 +14,7 @@ const metresPerPx = (lat, z) => 156543.03392804097 * Math.cos(lat * Math.PI / 18
 export function drawFeatures(map, group, survey, { selected, draggable = false, onPick, onMove, onVertex } = {}) {
   group.clearLayers();
   const z = map.getZoom(), marks = {};
+  if (survey.ground === 'grass') L.polygon(survey.stations.map(p => [p.lat, p.lon]), { stroke: false, fillOpacity: .62, className: 'grass-fill', interactive: false }).addTo(group);
   const tag = (p, f, dy) => { if (z >= 18) L.marker([p.lat, p.lon], { interactive: false, zIndexOffset: 300, icon: L.divIcon({ className: '', iconSize: [0, 0], html: `<div class="obj-tag" style="top:${dy}px">${esc0(lettering(f))}</div>` }) }).addTo(group); };
   (survey.features || []).forEach(f => {
     const t = TYPES[f.type]; if (!t) return;
@@ -80,11 +81,26 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
     map.fitBounds(b, { paddingTopLeft: [30, 40], paddingBottomRight: side ? [p.width + 30, 40] : [30, m.height - (p.top - m.top) + 24], animate: false });
   }
 
+  function warn() {
+    const f = mode === 'edit' && find(sel), e = $('eWarn'); if (!f || !e) return;
+    const c = f.pts ? [] : F.clashes(f, s.features, st); e.hidden = !c.length;
+    e.textContent = c.length ? `This overlaps ${c.map(g => g.name || typeOf(g).name).join(', ')}. Drag it clear, or check the sizes.` : '';
+  }
+  // Grass can cover everything inside the boundary, or only a part.
+  async function askGrass() {
+    const on = s.ground === 'grass';
+    const a = await modal(`<h3>Where should the grass go?</h3><p>Full boundary covers the whole plot. Buildings, pools and trees always stay on top of it.</p>`,
+      [on ? { label: 'Remove full boundary grass', value: 'off', cls: 'danger' } : { label: 'Full boundary', value: 'all', cls: 'primary' }, { label: 'Only a part, I will mark it', value: 'part' }, { label: 'Cancel', value: null }]);
+    if (a === 'part') return start('lawn');
+    if (!a) return;
+    if (a === 'all') s.ground = 'grass'; else delete s.ground;
+    persist(); menu(); toast(a === 'all' ? 'Grass covers the whole plot' : 'Grass removed');
+  }
   function redraw() {
     base.clearLayers();
     L.polygon(ringOf(), { color: '#ff3b3b', weight: 3, fillOpacity: .05, interactive: false }).addTo(base);
     st.forEach(p => L.marker([p.lat, p.lon], { interactive: false, icon: L.divIcon({ className: '', html: `<div class="stn-label">${esc(p.id)}</div>`, iconSize: null, iconAnchor: [9, 10] }) }).addTo(base));
-    drawFeatures(map, group, s, { selected: sel, draggable: mode !== 'place', onPick: mode === 'place' ? null : id => select(id),
+    warn(); drawFeatures(map, group, { ...s, stations: st }, { selected: sel, draggable: mode !== 'place', onPick: mode === 'place' ? null : id => select(id),
       onMove: (id, c) => { const f = find(id), a = F.anchorFromCentre(f, c); delete f.tie; f.lat = a.lat; f.lon = a.lon; delete f.acc; f.src = 'map'; persist(); select(id); },
       onVertex: (id, i, p) => { find(id).pts[i] = p; persist(); select(id); } });
     if (draft?.pts?.length) {
@@ -113,11 +129,13 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
       <p class="hint" style="margin:8px 0 12px">Mark the corners of a house, pool or lawn, then choose what it is. The picture takes the size and shape you marked. For trees, or to type a size, pick from below.</p>
       <div class="seg" role="tablist">${Object.entries(CATS).map(([k, n]) => `<button role="tab" aria-selected="${k === cat}" data-cat="${k}">${n}</button>`).join('')}</div>
       <div class="obj-grid">${Object.entries(TYPES).filter(([, t]) => t.cat === cat).map(([k, t]) => `<button data-type="${k}">${iconSVG(k, 46)}<span>${t.name}</span></button>`).join('')}</div>
+      ${s.ground === 'grass' ? `<h2 class="sec">Ground</h2><div class="obj-list"><button id="oGround">${iconSVG('lawn', 28)}<span>Grass, full boundary</span></button></div>` : ''}
       ${list.length ? `<h2 class="sec">On this plan (${list.length})</h2><div class="obj-list">${list.map(f => `<button data-pick="${f.id}">${iconSVG(f.type, 28)}<span>${esc(f.name || typeOf(f).name)}</span></button>`).join('')}</div>` : ''}`;
     $('oDone').onclick = () => onDone();
+    if ($('oGround')) $('oGround').onclick = askGrass;
     $('oMark').onclick = () => start('mark');
     sheet().querySelectorAll('[data-cat]').forEach(b => b.onclick = () => { cat = b.dataset.cat; menu(); });
-    sheet().querySelectorAll('[data-type]').forEach(b => b.onclick = () => start(b.dataset.type));
+    sheet().querySelectorAll('[data-type]').forEach(b => b.onclick = () => b.dataset.type === 'lawn' ? askGrass() : start(b.dataset.type));
     sheet().querySelectorAll('[data-pick]').forEach(b => b.onclick = () => { const f = find(b.dataset.pick); select(f.id); centreOn(f.pts ? f.pts[0] : F.centre(f, st)); });
     sheet().scrollTop = 0; centreOn(spot); redraw();
   }
@@ -247,6 +265,7 @@ export function createObjectsUI({ makeMap, modal, confirmBox, toast, esc, save, 
         <label class="inline">Line up with side<select id="eA"><option value="">Choose</option>${st.map((p, i) => `<option value="${i}">${esc(p.id)}–${esc(st[(i + 1) % st.length].id)}</option>`).join('')}</select></label>`
       : t.geom === 'round' ? `<label>${t.size || 'Width of the leaves (spread)'}${lenInputs('eW', F.dims(f).w)}</label>`
       : f.type === 'slope' ? `<label>Height drop from top to bottom, if measured${lenInputs('eF', f.fall)}</label>` : ''}
+      <div class="warnbox" id="eWarn" hidden></div>
       <div class="facts">${info}</div>
       <p class="hint">Drag ${f.pts ? 'the round handles' : 'it on the map'} to move it.</p>
       <div class="actions three">${f.pts ? '' : `<button class="btn" id="eTape">${f.tie ? 'Change tape' : 'Tape it'}</button>`}${f.tie ? '<button class="btn" id="eFlip">Other side</button>' : ''}${f.type === 'slope' ? '<button class="btn" id="eRev">Reverse</button>' : ''}

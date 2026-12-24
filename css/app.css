@@ -237,10 +237,13 @@ label.inline { display: flex; align-items: center; gap: 10px; } label.inline sel
 .report-bar { position: sticky; top: calc(var(--safe-t) + 52px); z-index: 50; background: #fff; border-bottom: 1px solid var(--line); padding: 10px 12px; display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 .report-bar .hint { margin: 0; }
 .report { padding: 14px 10px 40px; display: grid; gap: 14px; justify-items: center; background: #e6e9ee; }
-.page { background: #fff; width: 100%; max-width: 210mm; box-shadow: 0 2px 12px rgba(0,0,0,.18); position: relative; }
-.plan-page { padding: 3%; }
-.plan-svg { width: 100%; height: auto; display: block; }
-.sched { padding: 5% 4.5%; font-family: Helvetica, Arial, sans-serif; color: #000; overflow: hidden; }
+.offstage { position: absolute; left: -10000px; top: 0; width: 210mm; background: #fff; }
+.a4 { width: 210mm; height: 297mm; background: #fff; position: relative; overflow: hidden; color: #000; font-family: Helvetica, Arial, sans-serif; }
+.report .a4 { zoom: var(--z, 1); box-shadow: 0 2px 12px rgba(0,0,0,.18); }
+.a4-plan { position: absolute; left: 19mm; top: 25mm; } .a4-plan .plan-svg { width: 172mm; height: 240mm; display: block; }
+.a4-body { position: absolute; left: 17mm; top: 17mm; width: 176mm; display: flow-root; line-height: 1.25; }
+.a4-foot { position: absolute; left: 17mm; right: 17mm; bottom: 10mm; display: flex; justify-content: space-between; font-size: 10px; color: #444; }
+.sched { font-family: Helvetica, Arial, sans-serif; color: #000; }
 .sched h3 { font-size: 12px; margin: 16px 0 6px; text-transform: uppercase; letter-spacing: .4px; color: #1f4e79; border-bottom: 1.5px solid #1f4e79; padding-bottom: 3px; }
 .sch-head { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #000; padding-bottom: 6px; font-size: 11px; }
 .sch-head b { font-size: 15px; display: block; letter-spacing: .3px; } .sch-head span { color: #333; }
@@ -248,7 +251,7 @@ label.inline { display: flex; align-items: center; gap: 10px; } label.inline sel
 .tbl th { background: #eef2f7; border: 0.6px solid #8795a6; padding: 4px 3px; font-size: 8.5px; text-transform: uppercase; letter-spacing: .2px; }
 .tbl td { border: 0.6px solid #8795a6; padding: 3.5px 4px; vertical-align: top; }
 .tbl td small { display: block; color: #555; font-size: 8px; }
-.tbl tfoot td { background: #f7f9fb; font-weight: 700; }
+.tbl tfoot td, .tbl .tf td { background: #f7f9fb; font-weight: 700; }
 .tbl .r { text-align: right; } .tbl .c { text-align: center; } .tbl .l { text-align: left; } .tbl .b { font-weight: 700; }
 .tbl.kv td:first-child { width: 42%; color: #333; background: #fafbfc; }
 .tbl.objs .sym { display: block; margin: 0 auto; }
@@ -262,22 +265,24 @@ ol.notes { font-size: 9px; line-height: 1.45; padding-left: 16px; margin: 4px 0;
 .foot { font-size: 7.5px; color: #666; margin-top: 10px; text-align: center; }
 .wm { position: absolute; top: 40%; left: 50%; transform: translate(-50%,-50%) rotate(-35deg); font-size: 46px; font-weight: 800; color: rgba(192,0,0,.12); white-space: nowrap; pointer-events: none; }
 
-@media (max-width: 520px) { .tbl { font-size: 8px; } .tbl th { font-size: 7px; } .two { grid-template-columns: 1fr; } }
+
+/* ---------- Fence and wall ---------- */
+.fence-main { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; background: var(--navy); color: #fff; border-radius: 20px; padding: 16px; margin: 12px 0; position: sticky; top: calc(var(--safe-t) + 60px); z-index: 20; }
+.fence-main span { display: block; font-size: 13px; color: #8fdcc0; font-weight: 600; } .fence-main b { font-size: 20px; font-variant-numeric: tabular-nums; }
+.fence-list td { vertical-align: top; } .fence-list small { display: block; color: var(--muted); font-size: 12.5px; line-height: 1.35; margin-top: 2px; } .fence-list .r { white-space: nowrap; }
+.stepper { display: grid; grid-template-columns: 46px 1fr 46px; align-items: center; text-align: center; background: #edf1f0; border-radius: 12px; margin-top: 5px; } .stepper button { border: 0; background: none; height: 46px; font-size: 24px; color: var(--navy2); } .stepper b { font-size: 18px; color: var(--ink); }
+.gate { display: grid; grid-template-columns: 1fr 1.4fr auto; gap: 10px; align-items: end; margin-bottom: 8px; } .gate .btn { margin-bottom: 11px; }
+.sides { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 0 12px; } .sides label.check { margin: 0; padding: 7px 0; font-weight: 600; } .sides small { display: block; color: var(--muted); font-weight: 500; }
+.unit-in.one { display: block; margin-top: 5px; } .seg.three-way { grid-template-columns: repeat(3, 1fr); } .seg.two-way { grid-template-columns: 1fr 1fr; }
+#fxBay svg, #fxPlan svg { display: block; width: 100%; max-width: 480px; margin: 0 auto; }
+.tbl.big { font-size: 11.5px; } .tbl.big td { padding: 6px; } .fence-pics .pic svg { width: 120mm; display: block; margin: 8px auto; }
+.grass-fill { fill: url(#grassPat); }
 
 @media print {
-  @page { size: A4 portrait; margin: 12mm; }
+  @page { size: A4 portrait; margin: 0; }
   html, body { background: #fff; height: auto; }
   .appbar, .no-print, .toast, .modal, .view:not(#v-report) { display: none !important; }
-  main { padding: 0; } #v-report { display: block !important; }
+  main { padding: 0; height: auto; } #v-report { display: block !important; }
   .report { padding: 0; background: #fff; display: block; }
-  .page { box-shadow: none; max-width: none; width: auto; }
-  .plan-page { padding: 0; break-after: page; page-break-after: always; }
-  .plan-svg { width: 172mm; height: 240mm; margin: 0 auto; }
-  .keep, .two { break-inside: avoid; page-break-inside: avoid; }
-  .sched h3 { break-after: avoid; }
-  .sched { padding: 0; overflow: visible; }
-  .tbl { font-size: 8.5px; } .tbl th { font-size: 7.5px; }
-  .two { grid-template-columns: 1fr 1.25fr; }
-  .tbl tr, .cert, ol.notes li { break-inside: avoid; }
-  .wm { position: fixed; }
+  .report .a4 { zoom: 1; box-shadow: none; break-after: page; height: 296.5mm; } .report .a4:last-child { break-after: auto; }
 }
